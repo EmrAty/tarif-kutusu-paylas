@@ -1,6 +1,7 @@
 import { requireUser } from "./_lib/auth.js";
 import { getProfile, updateProfile } from "./_lib/profile.js";
 import { adminStatsHandler } from "./_lib/adminStats.js";
+import { adminPanelHandler } from "./_lib/adminPanel.js";
 
 // isPlus şu an gerçek bir ödeme sistemine bağlı değil — kullanıcının kendisi
 // açıp kapatabildiği bir test bayrağı. Ödeme entegrasyonu eklendiğinde bu
@@ -8,6 +9,7 @@ import { adminStatsHandler } from "./_lib/adminStats.js";
 export default async function handler(req, res) {
   // Yönetim paneli istatistikleri (ADMIN_STATS_KEY ile; kullanıcı token'ı burada geçmez).
   if (req.query?.admin === "stats") return adminStatsHandler(req, res);
+  if (req.query?.admin === "panel") return adminPanelHandler(req, res);
   let user;
   try {
     user = await requireUser(req);

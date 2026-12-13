@@ -1,0 +1,1267 @@
+<!DOCTYPE html>
+<html lang="tr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#2F4A3D"><meta name="robots" content="noindex,nofollow">
+<title>Tarif Kutusu Paneli</title><link rel="icon" href="/icon-192.png"><link rel="apple-touch-icon" href="/icon-192.png"><link rel="manifest" href="/panel/manifest.json">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="TK Panel">
+<style>
+html,body{margin:0;background:#F3EFE6}
+[hidden]{display:none!important}
+:root{--font-anthropic-sans:"Segoe UI",system-ui,-apple-system,Roboto,sans-serif;
+--cds-gap-sm:8px;--cds-gap-md:14px;--cds-gap-lg:22px;--cds-pad-sm:8px;--cds-pad-md:12px;--cds-pad-lg:20px;
+--cds-font-size-caption:12px;--cds-font-size-body:14px;--cds-font-size-heading:17px;--cds-font-size-title:24px;
+--cds-font-weight-medium:600;--cds-dur-slow:.3s;--cds-ease-out:cubic-bezier(.2,.8,.2,1)}
+.dash-skeleton{background:#EFE8D9;border-radius:8px}
+.giris{min-height:100dvh;box-sizing:border-box;padding:24px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;font-family:var(--font-anthropic-sans);color:#2A2620}
+.giris img{width:72px;height:72px;border-radius:18px}
+.giris h1{font:400 1.5rem Charter,Georgia,serif;margin:0;color:#1E3129}
+.giris input,.giris button{width:100%;max-width:320px;box-sizing:border-box;font:inherit;font-size:16px;padding:13px 16px;border-radius:14px;border:1px solid #E6DECD;background:#fff;color:inherit}
+.giris button{background:#2F4A3D;border-color:#2F4A3D;color:#F3EFE6;font-weight:600}
+.giris p{margin:0;min-height:1.3em;font-size:14px;color:#A23B2E}
+</style>
+<script src="/panel/d3.min.js"></script><script src="/panel/dash.js"></script>
+</head><body><form id="giris" class="giris" hidden>
+<img src="/icon-192.png" alt=""><h1>Tarif Kutusu Paneli</h1>
+<input id="giris-anahtar" type="password" autocomplete="current-password" aria-label="Panel anahtarı" placeholder="Panel anahtarı">
+<button type="submit">Giriş</button><p id="giris-hata" role="alert"></p>
+</form>
+<div id="dash-root" hidden>
+<meta name="dash-one-writer">
+<meta name="dash-form" content="dashboard">
+<style>
+#dash-root{--upd-w:300px;--tk-green:#27442D;--tk-gold:#C9A54C;--tk-cream:#F3EFE6}
+.tk{container-type:inline-size;font-family:var(--font-anthropic-sans);color:var(--color-fg)}
+.tk-top{display:flex;flex-wrap:wrap;align-items:center;gap:var(--cds-gap-md) var(--cds-gap-lg);background:var(--tk-green);color:var(--tk-cream);border-radius:var(--cds-radius);padding:var(--cds-pad-md) var(--cds-pad-lg);border-bottom:3px solid var(--tk-gold);margin-bottom:var(--cds-gap-md)}
+.tk-brand{display:flex;align-items:center;gap:var(--cds-gap-sm)}
+.tk-brand h1{font-family:var(--font-anthropic-serif);font-weight:400;font-size:var(--cds-font-size-title);margin:0;color:var(--tk-cream)}
+.tk-logo{width:44px;height:44px;flex:none;border-radius:11px;border:1px solid rgba(201,165,76,.55);display:block}
+.tk-lede{margin:0;flex:1 1 320px;font-size:var(--cds-font-size-body);color:var(--tk-cream);opacity:.92}
+.tk-lede b{color:var(--tk-gold);font-weight:var(--cds-font-weight-medium)}
+.tk-body{position:relative}
+.tk-grid{display:grid;grid-template-columns:var(--upd-w) repeat(3,minmax(0,1fr));grid-template-rows:minmax(230px,auto) minmax(330px,1fr);gap:var(--cds-gap-md);min-height:640px}
+.tk-card{background:var(--color-panel);border:1px solid var(--color-border-line);border-radius:var(--cds-radius);padding:var(--cds-pad-lg);min-width:0;display:flex;flex-direction:column;gap:var(--cds-gap-sm);position:relative}
+.tk-updates{grid-column:1;grid-row:1 / 3;padding:var(--cds-pad-md)}
+.tk-dl{grid-column:2 / 5;grid-row:1}
+.tk-rev{grid-column:2;grid-row:2}
+.tk-slot1{grid-column:3;grid-row:2}
+.tk-slot2{grid-column:4;grid-row:2}
+.tk-h{display:flex;align-items:center;justify-content:space-between;gap:var(--cds-gap-sm)}
+.tk-h h2{margin:0;font-size:var(--cds-font-size-heading);font-weight:var(--cds-font-weight-medium)}
+.tk-muted{color:var(--color-fg-muted);font-size:var(--cds-font-size-caption)}
+.tk-badge{font-size:var(--cds-font-size-caption);padding:1px 8px;border-radius:999px;border:1px dashed var(--color-warn);color:var(--color-warn);white-space:nowrap}
+.tk-btn{font:inherit;font-size:var(--cds-font-size-caption);background:transparent;color:var(--color-fg);border:1px solid var(--color-border-line);border-radius:999px;padding:3px 10px;cursor:pointer}
+.tk-btn:hover{border-color:var(--color-fg-muted)}
+.tk-btn[aria-pressed="true"]{background:var(--color-fg);color:var(--color-bg);border-color:var(--color-fg)}
+.tk-icon{font:inherit;background:transparent;border:1px solid var(--color-border-line);color:var(--color-fg);border-radius:8px;width:30px;height:30px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex:none}
+.tk-icon:hover{border-color:var(--color-fg-muted)}
+.tk-pills{display:flex;flex-wrap:wrap;gap:6px}
+/* Güncellemeler çarkı */
+.tk-wheel{position:relative;flex:1;min-height:420px;overflow:hidden;touch-action:none;outline:none;border-radius:calc(var(--cds-radius) - 2px);cursor:grab;
+  -webkit-mask-image:linear-gradient(transparent,#000 14%,#000 86%,transparent);mask-image:linear-gradient(transparent,#000 14%,#000 86%,transparent)}
+.tk-wheel:focus-visible{box-shadow:0 0 0 2px var(--tk-gold)}
+.tk-wheel.is-drag{cursor:grabbing}
+.tk-item{position:absolute;left:4px;right:4px;top:0;height:58px;box-sizing:border-box;border:1px solid var(--color-border-line);border-radius:10px;background:var(--color-bg);padding:7px 10px;cursor:pointer;overflow:hidden;transform-origin:center}
+.tk-item.is-active{height:126px;border-color:var(--tk-gold);box-shadow:0 0 0 1px var(--tk-gold)}
+.tk-item-top{display:flex;align-items:center;gap:6px;font-size:var(--cds-font-size-caption);color:var(--color-fg-muted)}
+.tk-item-title{font-size:var(--cds-font-size-body);font-weight:var(--cds-font-weight-medium);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+.tk-item.is-active .tk-item-title{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.tk-item-sum{display:none;font-size:var(--cds-font-size-caption);color:var(--color-fg-muted);margin-top:3px;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.tk-item.is-active .tk-item-sum{display:-webkit-box}
+.tk-chip{font-size:11px;padding:0 7px;border-radius:999px;white-space:nowrap;border:1px solid currentColor;line-height:17px}
+.st-live{color:var(--color-ok)}.st-test{color:var(--color-warn)}.st-plan{color:var(--tk-gold)}
+.tk-wheel-foot{display:flex;align-items:center;gap:var(--cds-gap-sm)}
+.tk-wheel-foot .tk-muted{flex:1;text-align:center}
+@media (prefers-reduced-motion:no-preference){.tk-item{transition:transform var(--cds-dur-slow) var(--cds-ease-out),opacity var(--cds-dur-slow) var(--cds-ease-out),height var(--cds-dur-slow) var(--cds-ease-out)}}
+/* İndirmeler */
+.tk-big{font-family:var(--font-anthropic-serif);font-weight:400;font-size:clamp(2.2rem,5cqi,3.4rem);line-height:1.05;font-variant-numeric:tabular-nums}
+.tk-big.dash-skeleton{min-width:120px;min-height:44px}
+.tk-dl-row{display:flex;flex-wrap:wrap;align-items:flex-end;gap:var(--cds-gap-lg)}
+.tk-dl-stat{display:flex;flex-direction:column;gap:2px}
+.tk-change{font-variant-numeric:tabular-nums}
+.tk-spark{flex:1 1 240px;min-height:64px;position:relative}
+.tk-up{color:var(--color-ok)}.tk-down{color:var(--color-bad)}
+.tk-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:var(--cds-gap-sm)}
+.tk-stat{border:1px solid var(--color-border-line);border-radius:10px;padding:var(--cds-pad-sm) var(--cds-pad-md)}
+.tk-stat-v{font-family:var(--font-anthropic-serif);font-size:var(--cds-font-size-title);font-variant-numeric:tabular-nums}
+.tk-chart{position:relative;min-height:260px}
+.tk-week{position:relative;min-height:150px}
+.tk-tip{position:absolute;pointer-events:none;background:var(--cds-surface-popover);border:1px solid var(--cds-border);box-shadow:var(--cds-shadow-popover);border-radius:8px;padding:6px 9px;font-size:var(--cds-font-size-caption);white-space:nowrap;z-index:3}
+.tk-tip span{color:var(--cds-text-secondary)}
+.tk svg text{fill:var(--cds-text-secondary);font-size:11px;font-family:var(--font-anthropic-sans)}
+.tk-full{display:flex;flex-direction:column;gap:var(--cds-gap-md);margin-top:var(--cds-gap-sm)}
+.tk-full h3{margin:0;font-size:var(--cds-font-size-body);font-weight:var(--cds-font-weight-medium)}
+/* Yorumlar */
+.tk-rating{display:flex;align-items:center;gap:var(--cds-gap-sm)}
+.tk-stars{color:var(--tk-gold);letter-spacing:1px;font-size:1.05rem}
+.tk-rv-list{display:flex;flex-direction:column;gap:var(--cds-gap-sm);min-height:60px}
+.tk-rv{border-top:1px solid var(--color-border-line);padding-top:var(--cds-gap-sm)}
+.tk-rv p{margin:3px 0 0;font-size:var(--cds-font-size-body)}
+.tk-rv-meta{display:flex;gap:6px;flex-wrap:wrap;align-items:center;font-size:var(--cds-font-size-caption);color:var(--color-fg-muted)}
+.tk-dist{display:flex;flex-direction:column;gap:5px;min-height:120px}
+.tk-dist-row{display:grid;grid-template-columns:34px 1fr 30px;align-items:center;gap:8px;background:none;border:0;padding:2px;color:inherit;font:inherit;cursor:pointer;border-radius:6px;text-align:left}
+.tk-dist-row:hover,.tk-dist-row.is-on{background:color-mix(in srgb,var(--tk-gold) 14%,transparent)}
+.tk-dist-bar{height:10px;border-radius:5px;background:var(--cds-chart-grid);overflow:hidden}
+.tk-dist-bar i{display:block;height:100%;border-radius:5px}
+.tk-dist-n{font-variant-numeric:tabular-nums;font-size:var(--cds-font-size-caption);text-align:right}
+.tk-ver{display:flex;flex-direction:column;gap:4px;min-height:40px}
+.tk-ver div{display:flex;justify-content:space-between;font-size:var(--cds-font-size-caption);border-bottom:1px dashed var(--color-border-line);padding:3px 0}
+/* Boş */
+.tk-empty{border-style:dashed;background:transparent;align-items:center;justify-content:center;text-align:center;color:var(--color-fg-muted)}
+.tk-empty .tk-plus{width:38px;height:38px;border-radius:50%;border:1px dashed var(--color-fg-muted);display:flex;align-items:center;justify-content:center;font-size:1.3rem}
+/* Kullanım ve sağlık kartları */
+.tk-mini{display:grid;grid-template-columns:repeat(auto-fit,minmax(78px,1fr));gap:6px}
+.tk-mini > div{border:1px solid var(--color-border-line);border-radius:10px;padding:6px 8px;display:flex;flex-direction:column;gap:1px;min-width:0}
+.tk-mini-v{font-family:var(--font-anthropic-serif);font-size:var(--cds-font-size-heading);font-variant-numeric:tabular-nums}
+.tk-mbar{display:flex;height:12px;border-radius:6px;overflow:hidden;background:var(--cds-chart-grid);min-height:12px}
+.tk-mbar i{display:block;height:100%}
+.tk-legend{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:var(--cds-font-size-caption);color:var(--color-fg-muted)}
+.tk-legend span{display:inline-flex;align-items:center;gap:5px}
+.tk-legend b{width:10px;height:10px;border-radius:3px;display:inline-block}
+.tk-chart.tk-short{min-height:180px}
+.tk-ok{color:var(--color-ok)}.tk-warn{color:var(--color-warn)}.tk-bad{color:var(--color-bad)}
+/* Büyütme */
+.tk-card[data-card]:not(.is-open){cursor:pointer}
+@media (hover:hover){.tk-card[data-card]:not(.is-open):hover{border-color:var(--tk-gold)}}
+.tk-card[data-card]:focus-visible{outline:2px solid var(--tk-gold);outline-offset:2px}
+.tk-grid.has-open > [data-card]:not(.is-open){display:none}
+.tk-grid.has-open > .is-open{grid-column:2 / 5;grid-row:1 / 3}
+.tk-grid > .is-open #son-yorumlar{display:none}
+/* Detay sekmesi */
+.tk-detail{position:absolute;top:0;bottom:0;left:calc(var(--upd-w) + var(--cds-gap-md));right:0;z-index:5;background:var(--color-panel);border:1px solid var(--tk-gold);border-radius:var(--cds-radius);display:flex;flex-direction:column;overflow:hidden;box-shadow:var(--cds-shadow-popover)}
+.tk-tabbar{display:flex;align-items:flex-end;gap:6px;background:var(--tk-green);padding:8px 10px 0}
+.tk-tab{background:var(--color-panel);color:var(--color-fg);border-radius:10px 10px 0 0;padding:7px 14px;font-size:var(--cds-font-size-caption);font-weight:var(--cds-font-weight-medium);display:flex;align-items:center;gap:8px}
+.tk-tabbar .tk-sp{flex:1}
+.tk-tabbar .tk-icon{border-color:rgba(243,239,230,.35);color:var(--tk-cream);margin-bottom:6px}
+.tk-detail-body{flex:1;overflow:auto;padding:var(--cds-pad-lg)}
+.tk-d-title{font-family:var(--font-anthropic-serif);font-weight:400;font-size:var(--cds-font-size-title);margin:6px 0 4px}
+.tk-d-meta{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:var(--cds-font-size-caption);color:var(--color-fg-muted)}
+.tk-d-sum{font-size:var(--cds-font-size-body);margin:var(--cds-gap-md) 0;max-width:68ch}
+.tk-d-list{margin:0;padding-left:1.2em;display:flex;flex-direction:column;gap:6px;max-width:68ch}
+.tk-d-box{margin-top:var(--cds-gap-lg);border:1px solid var(--color-border-line);border-radius:10px;padding:var(--cds-pad-sm) var(--cds-pad-md);font-size:var(--cds-font-size-caption)}
+.tk-d-box b{font-weight:var(--cds-font-weight-medium)}
+@media (prefers-reduced-motion:no-preference){.tk-detail:not([hidden]){animation:tkIn var(--cds-dur-slow) var(--cds-ease-out)}@keyframes tkIn{from{opacity:0;transform:translateX(16px)}}}
+/* Orta genişlik */
+@container (min-width:761px) and (max-width:1100px){
+  .tk{--upd-w:270px}
+  .tk-grid{grid-template-columns:var(--upd-w) repeat(2,minmax(0,1fr));grid-template-rows:auto auto minmax(140px,auto)}
+  .tk-updates{grid-row:1 / 4}
+  .tk-dl{grid-column:2 / 4;grid-row:1}
+  .tk-rev{grid-column:2 / 4;grid-row:2}
+  .tk-slot1{grid-column:2;grid-row:3}
+  .tk-slot2{grid-column:3;grid-row:3}
+  .tk-grid.has-open > .is-open{grid-column:2 / 4;grid-row:1 / 4}
+  .tk-detail{left:calc(270px + var(--cds-gap-md))}
+}
+/* Dar ekran */
+@container (max-width:760px){
+  .tk-grid{grid-template-columns:1fr;grid-template-rows:none;min-height:0}
+  .tk-updates,.tk-dl,.tk-rev,.tk-slot1,.tk-slot2,.tk-grid.has-open > .is-open{grid-column:1;grid-row:auto}
+  .tk-wheel{min-height:360px}
+  .tk-empty{min-height:120px}
+  .tk-grid.has-open > .tk-updates{display:none}
+  .tk-detail{left:0;bottom:auto;min-height:560px;max-height:none}
+}
+
+/* ===== Açık, premium tema — Tarif Kutusu renkleri (uygulamadaki COLORS) ===== */
+#dash-root{--dash-gutter:0}
+.tk{
+  --tk-green:#2F4A3D;--tk-green-dark:#1E3129;--tk-gold:#C9911F;--tk-gold-dark:#9C6F14;--tk-gold-light:#E2B95A;--tk-cream:#F3EFE6;
+  --color-fg:#2A2620;--color-fg-muted:#5C564A;--color-bg:#FBF8F2;--color-panel:#FFFFFF;--color-border-line:#E6DECD;
+  --color-ok:#3E7A4F;--color-warn:#9C6F14;--color-bad:#A23B2E;
+  --cds-surface-popover:#FFFFFF;--cds-border:#E6DECD;--cds-shadow-popover:0 14px 34px -12px rgba(30,49,41,.35);
+  --cds-text-secondary:#7A7366;--cds-chart-grid:#EFE8D9;--cds-chart-axis:#D8D0BE;--cds-chart-reference:#2F4A3D;
+  --font-anthropic-serif:Charter,'Iowan Old Style',Georgia,'Times New Roman',serif;
+  --cds-radius:18px;
+  color-scheme:light;color:var(--color-fg);
+  background:
+    radial-gradient(1100px 480px at 88% -8%, rgba(201,145,31,.11), transparent 62%),
+    radial-gradient(900px 520px at -8% 108%, rgba(47,74,61,.09), transparent 60%),
+    #F3EFE6;
+  padding:clamp(14px,2.4vw,30px);min-height:100vh;box-sizing:border-box;
+}
+.tk-top{background:linear-gradient(135deg,#34523F 0%,#2F4A3D 45%,#1E3129 100%);border:1px solid rgba(201,145,31,.35);border-bottom:1px solid rgba(201,145,31,.35);
+  border-radius:22px;padding:20px 26px;margin-bottom:20px;position:relative;overflow:hidden;
+  box-shadow:0 22px 44px -26px rgba(30,49,41,.75),inset 0 1px 0 rgba(255,255,255,.07)}
+.tk-top::after{content:"";position:absolute;left:26px;right:26px;bottom:0;height:2px;background:linear-gradient(90deg,transparent,#C9911F 22%,#E2B95A 50%,#C9911F 78%,transparent)}
+.tk-top::before{content:"";position:absolute;right:-60px;top:-80px;width:260px;height:260px;border-radius:50%;background:radial-gradient(circle,rgba(226,185,90,.16),transparent 70%)}
+.tk-brand{gap:14px;position:relative}
+.tk-brand h1{font-size:clamp(1.5rem,2.6vw,2rem);letter-spacing:.01em;line-height:1.1}
+.tk-eyebrow{font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--tk-gold-light);margin-top:3px}
+.tk-logo{width:50px;height:50px;border-radius:13px;border:1px solid rgba(226,185,90,.6);box-shadow:0 6px 16px -6px rgba(0,0,0,.45)}
+.tk-lede{position:relative;color:#EAE4D6;opacity:1;line-height:1.5}
+.tk-lede b{color:var(--tk-gold-light)}
+.tk-grid{gap:18px}
+.tk-card{background:#FFFFFF;border:1px solid #E6DECD;border-radius:18px;padding:22px;
+  box-shadow:0 1px 2px rgba(42,38,32,.05),0 12px 30px -16px rgba(42,38,32,.22)}
+@media (prefers-reduced-motion:no-preference){.tk-card[data-card]{transition:box-shadow var(--cds-dur-slow) var(--cds-ease-out),border-color var(--cds-dur-slow) var(--cds-ease-out),translate var(--cds-dur-slow) var(--cds-ease-out)}}
+@media (hover:hover){.tk-card[data-card]:not(.is-open):hover{border-color:rgba(201,145,31,.65);translate:0 -2px;box-shadow:0 2px 4px rgba(42,38,32,.05),0 20px 40px -18px rgba(156,111,20,.35)}}
+.tk-card[data-card].is-open{box-shadow:0 2px 4px rgba(42,38,32,.05),0 28px 60px -30px rgba(30,49,41,.45)}
+.tk-updates{background:linear-gradient(180deg,#FFFFFF 0%,#FDFBF6 100%);padding:18px}
+.tk-h h2{font-family:var(--font-anthropic-serif);font-weight:400;font-size:1.22rem;letter-spacing:.005em;display:flex;align-items:center;gap:10px;color:#1E3129}
+.tk-h h2::before{content:"";width:16px;height:2px;border-radius:2px;background:linear-gradient(90deg,#C9911F,#E2B95A);flex:none}
+.tk-full h3{font-family:var(--font-anthropic-serif);font-weight:400;font-size:1.02rem;color:#1E3129}
+.tk-big{color:#1E3129;letter-spacing:-.01em}
+.tk-stat-v,.tk-mini-v{color:#1E3129}
+.tk-badge{border:1px solid rgba(201,145,31,.45);color:#9C6F14;background:rgba(201,145,31,.08);letter-spacing:.08em;text-transform:uppercase;font-size:10px;padding:2px 9px;font-weight:600}
+.tk-btn{background:#FFFDF8;border-color:#E6DECD;color:#2A2620;padding:4px 12px}
+.tk-btn:hover{border-color:#C9911F}
+.tk-btn[aria-pressed="true"]{background:#2F4A3D;border-color:#2F4A3D;color:#F3EFE6}
+.tk-icon{background:#FFFDF8;border-color:#E6DECD;border-radius:10px}
+.tk-icon:hover{border-color:#C9911F;color:#9C6F14}
+.tk-stat{background:#FBF8F2;border-color:#EFE8D9;border-radius:14px;padding:12px 14px}
+.tk-mini > div{background:#FBF8F2;border-color:#EFE8D9;border-radius:12px}
+.tk-item{background:#FFFDF8;border-color:#EFE8D9;border-radius:12px}
+.tk-item.is-active{background:linear-gradient(180deg,#FFFFFF,#FBF5E7);border-color:#C9911F;box-shadow:0 0 0 1px #C9911F,0 12px 26px -16px rgba(156,111,20,.6)}
+.tk-item.is-active .tk-item-title{font-family:var(--font-anthropic-serif);font-weight:400;font-size:1.05rem;color:#1E3129}
+.tk-wheel:focus-visible{box-shadow:0 0 0 2px #C9911F}
+.st-live{color:#3E7A4F}.st-test{color:#9C6F14}.st-plan{color:#2F4A3D}
+.tk-chip{font-weight:600;letter-spacing:.02em}
+.tk-stars{color:#C9911F}
+.tk-rv{border-top-color:#EFE8D9}
+.tk-tip{border-radius:10px;color:#2A2620}
+.tk-dist-row:hover,.tk-dist-row.is-on{background:rgba(201,145,31,.12)}
+.tk-mbar{background:#EFE8D9}
+.tk-detail{border:1px solid rgba(201,145,31,.55);border-radius:18px;box-shadow:0 34px 70px -34px rgba(30,49,41,.55)}
+.tk-tabbar{background:linear-gradient(135deg,#34523F,#1E3129)}
+.tk-tab{background:#FFFFFF;color:#1E3129}
+.tk-tabbar .tk-icon{background:rgba(255,255,255,.08);border-color:rgba(226,185,90,.4);color:#F3EFE6}
+.tk-tabbar .tk-icon:hover{border-color:#E2B95A;color:#E2B95A}
+.tk-d-title{color:#1E3129}
+.tk-d-box{background:#FBF8F2;border-color:#EFE8D9}
+.tk-card[data-card]:focus-visible{outline:2px solid #C9911F;outline-offset:3px}
+
+.tk-live-note{font-size:11px;letter-spacing:.01em}
+.tk-badge.tk-badge-real{border-color:rgba(62,122,79,.45);color:#3E7A4F;background:rgba(62,122,79,.08)}
+.tk-empty-note{font-size:var(--cds-font-size-caption);color:var(--color-fg-muted);border:1px dashed #E6DECD;border-radius:12px;padding:10px 12px;line-height:1.45}
+/* ===== Ekrana sığan düzen: sayfa kaydırılmadan kullanılır ===== */
+.tk-split{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px 24px}
+.tk-split h3{margin-bottom:6px}
+.tk-rev.is-open #tum-yorumlar{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:0 20px}
+.tk-chart{min-height:120px}.tk-chart.tk-short{min-height:100px}.tk-week{min-height:90px}
+@media (min-width:800px){
+  .tk{height:var(--tk-h,100vh);min-height:0;display:flex;flex-direction:column;overflow:hidden}
+  .tk-top{flex:none;padding:14px 24px;margin-bottom:16px}
+  .tk-body{flex:1;min-height:0}
+  .tk-grid{height:100%;min-height:0;grid-template-rows:minmax(0,.85fr) minmax(0,1.15fr)}
+  .tk-card{min-height:0;overflow:hidden}
+  .tk-updates .tk-wheel{min-height:0}
+  #son-yorumlar{flex:1;min-height:0;overflow:hidden;-webkit-mask-image:linear-gradient(#000 70%,transparent);mask-image:linear-gradient(#000 70%,transparent)}
+  .tk-card[data-card].is-open{overflow-y:auto;scrollbar-width:thin}
+  .tk-card[data-card].is-open .tk-full{gap:12px}
+}
+@media (min-width:800px) and (max-width:1100px){
+  .tk-grid{grid-template-rows:minmax(0,1fr) minmax(0,1fr) minmax(0,.8fr)}
+}
+@media (min-width:800px) and (max-height:760px){
+  .tk-top{padding:10px 20px;margin-bottom:12px}
+  .tk-lede{font-size:var(--cds-font-size-caption)}
+  .tk-card{padding:16px}
+  .tk-grid{gap:12px}
+}
+@media print{.tk-detail{position:static}.tk-wheel{-webkit-mask-image:none;mask-image:none}}
+/* ===== Hız ===== */
+.tk-wheel{-webkit-mask-image:none;mask-image:none}
+.tk-wheel::before,.tk-wheel::after{content:"";position:absolute;left:0;right:0;height:13%;z-index:30;pointer-events:none}
+.tk-wheel::before{top:0;background:linear-gradient(#FEFDFB,rgba(254,253,251,0))}
+.tk-wheel::after{bottom:0;background:linear-gradient(rgba(253,251,246,0),#FDFBF6)}
+.tk-card{box-shadow:0 1px 2px rgba(42,38,32,.05),0 6px 14px -8px rgba(42,38,32,.18);contain:layout paint style}
+.tk-card[data-card].is-open,.tk-detail{box-shadow:0 8px 18px -10px rgba(30,49,41,.35)}
+.tk-item.is-active{box-shadow:0 0 0 1px #C9911F}
+.tk-top{box-shadow:0 8px 18px -12px rgba(30,49,41,.6)}
+@media (prefers-reduced-motion:no-preference){
+  .tk-item{transition:transform .16s ease-out,opacity .16s ease-out}
+  .tk-card[data-card]{transition:border-color .15s}
+  .tk-detail:not([hidden]){animation:tkIn .16s ease-out}
+}
+.tk-spark{min-width:0}.tk-spark svg{display:block}
+/* ===== Telefon ===== */
+@media (max-width:799px){
+  .tk{padding:calc(10px + env(safe-area-inset-top)) 12px calc(20px + env(safe-area-inset-bottom));min-height:100dvh}
+  .tk-top{padding:14px 16px;margin-bottom:12px;gap:10px}
+  .tk-logo{width:42px;height:42px}
+  .tk-lede{font-size:13px;flex-basis:100%}
+  .tk-grid{display:flex;flex-direction:column;gap:12px;min-height:0}
+  .tk-card{padding:16px}
+  .tk-slot1{order:1}.tk-slot2{order:2}.tk-dl{order:3}.tk-rev{order:4}.tk-updates{order:5}
+  .tk-big{font-size:2.6rem}
+  .tk-icon{width:42px;height:42px}
+  .tk-btn{padding:8px 14px;font-size:13px}
+  .tk-h{flex-wrap:wrap}
+  .tk-grid.has-open > .tk-updates{display:none}
+  .tk.has-detail > .tk-top,.tk.has-detail .tk-grid{display:none}
+  .tk-detail{position:static;min-height:calc(100dvh - 34px)}
+  .tk-detail-body{overflow:visible;padding:18px 16px}
+  .tk-detail:not([hidden]){animation:none}
+  .tk-wheel{display:flex;flex-direction:column-reverse;gap:8px;overflow:visible;min-height:0;touch-action:auto;cursor:default}
+  .tk-wheel::before,.tk-wheel::after,.tk-wheel-foot,.tk-updates > .tk-h .tk-muted{display:none}
+  .tk-item,.tk-item.is-active{position:static;display:block!important;height:auto;transform:none!important;opacity:1!important;transition:none;
+    border-color:#EFE8D9;box-shadow:none;background:#FFFDF8;padding:10px 12px;flex:none}
+  .tk-item .tk-item-title,.tk-item.is-active .tk-item-title{white-space:normal;font-family:inherit;font-size:14px;font-weight:600;color:inherit}
+  .tk-item .tk-item-sum{display:-webkit-box}
+}
+@media (hover:hover){.tk-card[data-card]:not(.is-open):hover{translate:none;box-shadow:0 1px 2px rgba(42,38,32,.05),0 6px 14px -8px rgba(42,38,32,.18)}}
+</style>
+
+<div class="tk" id="tk">
+  <header class="tk-top" id="baslik">
+    <div class="tk-brand">
+      <img class="tk-logo" src="/icon-192.png" alt="Tarif Kutusu simgesi">
+      <div><h1>Tarif Kutusu</h1><div class="tk-eyebrow">Yönetim paneli</div></div>
+    </div>
+    <p class="tk-lede" data-read="" lang="tr"><b data-draw="lede-done" data-source="update_counts" data-field="done" data-row="0">—</b> güncelleme hayata geçti, <b data-draw="lede-test" data-source="update_counts" data-field="testing" data-row="0">—</b> tanesi telefonda test bekliyor, <b data-draw="lede-plan" data-source="update_counts" data-field="planned" data-row="0">—</b> fikir sırada. En son: <span data-draw="lede-last" data-source="updates">—</span>.</p>
+  </header>
+
+  <div class="tk-body">
+    <div class="tk-grid" id="panel">
+
+      <section class="tk-card tk-updates" id="guncellemeler" aria-label="Güncellemeler">
+        <div class="tk-h"><h2>Güncellemeler</h2><span class="tk-muted" data-draw="wheel-count" data-source="updates">—</span></div>
+        <div class="tk-pills" role="group" aria-label="Güncelleme filtresi">
+          <button type="button" class="tk-btn" data-filter="all" aria-pressed="true">Tümü</button>
+          <button type="button" class="tk-btn" data-filter="done" aria-pressed="false">Yapılanlar</button>
+          <button type="button" class="tk-btn" data-filter="test" aria-pressed="false">Test bekleyen</button>
+          <button type="button" class="tk-btn" data-filter="plan" aria-pressed="false">Planlanan</button>
+        </div>
+        <div class="tk-wheel" id="cark" data-draw="wheel" data-source="updates" tabindex="0" role="listbox" aria-label="Güncellemeler: tekerlek, ok tuşları ya da sürükleyerek gez, Enter ile detayı aç"></div>
+        <div class="tk-wheel-foot">
+          <button type="button" class="tk-icon" data-step="-1" aria-label="Önceki güncelleme">▲</button>
+          <span class="tk-muted">Tekerlek / sürükle · tıkla: detay</span>
+          <button type="button" class="tk-icon" data-step="1" aria-label="Sonraki güncelleme">▼</button>
+        </div>
+      </section>
+
+      <section class="tk-card tk-rev" id="yorumlar" data-card="" aria-label="Play Store yorumları">
+        <div class="tk-h">
+          <h2>Play Store yorumları</h2>
+          <div class="tk-pills" style="align-items:center">
+            <span class="tk-badge tk-badge-real" title="Google Play Console verisi, 27 Kasım 2026'da alındı">Play · 27 Kas</span>
+                        <button type="button" class="tk-icon" data-collapse="" aria-label="Küçült" hidden="" style="font-size:20px;line-height:1">×</button>
+          </div>
+        </div>
+        <div class="tk-rating">
+          <span class="tk-big dash-skeleton" data-draw="rv-avg" data-source="review_stats" data-field="avg" data-row="0"></span>
+          <div><div class="tk-stars" data-draw="rv-stars" data-source="review_stats">—</div><div class="tk-muted"><span data-draw="rv-count" data-source="review_stats" data-field="count" data-row="0">—</span> yorum</div></div>
+        </div>
+        <div class="tk-rv-list" id="son-yorumlar" data-draw="rv-latest" data-source="reviews"></div>
+        <div class="tk-full" hidden="">
+          <div class="tk-split">
+            <div><h3>Puan dağılımı <span class="tk-muted">— satıra tıkla, süz</span></h3>
+            <div class="tk-dist" id="puan-dagilimi" data-draw="rv-dist" data-source="review_dist"></div></div>
+            <div><h3>Sürüme göre ortalama puan</h3>
+            <div class="tk-ver" id="surume-gore" data-draw="rv-ver" data-source="review_by_version"></div></div>
+          </div>
+          <div class="tk-h"><h3>Tüm yorumlar</h3><span class="tk-muted" data-draw="rv-filter-note">—</span></div>
+          <div class="tk-rv-list" id="tum-yorumlar" data-draw="rv-list" data-source="reviews"></div>
+        </div>
+      </section>
+
+      <section class="tk-card tk-use tk-slot1" id="kullanim" data-card="" aria-label="Canlı kullanım">
+        <div class="tk-h">
+          <h2>Canlı kullanım</h2>
+          <div class="tk-pills" style="align-items:center">
+            <span class="tk-badge tk-badge-real" title="tarifkutusu.app sunucusundan saatte bir güncellenir">Canlı</span>
+                        <button type="button" class="tk-icon" data-collapse="" aria-label="Küçült" hidden="" style="font-size:20px;line-height:1">×</button>
+          </div>
+        </div>
+        <div class="tk-dl-stat">
+          <div class="tk-big dash-skeleton" data-draw="use-users" data-source="usage_summary" data-field="users" data-row="0"></div>
+          <div class="tk-muted">kullanıcı · bugün <span data-draw="use-today" data-source="usage_recent" data-field="today" data-row="0">—</span> yeni tarif</div>
+        </div>
+        <div class="tk-muted tk-live-note" data-draw="live-note" data-source="live_stats">—</div>
+        <div class="tk-mini">
+          <div><span class="tk-mini-v" data-draw="use-plus" data-source="usage_summary" data-field="plus_users" data-row="0">—</span><span class="tk-muted">Plus</span></div>
+          <div><span class="tk-mini-v" data-draw="use-fam" data-source="usage_summary" data-field="families" data-row="0">—</span><span class="tk-muted">Aile</span></div>
+          <div><span class="tk-mini-v" data-draw="use-recipes" data-source="usage_recent" data-field="recipes_total" data-row="0">—</span><span class="tk-muted">Tarif</span></div>
+        </div>
+        <div class="tk-full" hidden="">
+          <div class="tk-stats">
+            <div class="tk-stat"><div class="tk-muted">Son 7 gün yeni tarif</div><div class="tk-stat-v" data-draw="use-last7" data-source="usage_recent" data-field="last7" data-row="0">—</div></div>
+            <div class="tk-stat"><div class="tk-muted">Son 7 günde tarif ekleyen</div><div class="tk-stat-v" data-draw="use-newusers" data-source="usage_recent" data-field="active7" data-row="0">—</div></div>
+            <div class="tk-stat"><div class="tk-muted">Bugün tarif ekleyen kullanıcı</div><div class="tk-stat-v" data-draw="use-active" data-source="usage_recent" data-field="active_today" data-row="0">—</div></div>
+            <div class="tk-stat"><div class="tk-muted">Bugünkü AI çağrısı</div><div class="tk-stat-v" data-draw="use-ai" data-source="usage_recent" data-field="ai_today" data-row="0">—</div></div>
+            <div class="tk-stat"><div class="tk-muted">Kişisel / aile tarifi</div><div class="tk-stat-v"><span data-draw="use-personal" data-source="usage_summary" data-field="personal_recipes" data-row="0">—</span> / <span data-draw="use-family" data-source="usage_summary" data-field="family_recipes" data-row="0">—</span></div></div>
+          </div>
+          <div class="tk-h"><h3>Günlük yeni tarif ve aktif kullanıcı (son 30 gün)</h3></div>
+          <div class="tk-legend"><span><b style="background:var(--tk-c0)"></b>Yeni tarif</span><span><b style="background:var(--tk-c1)"></b>Tarif ekleyen kullanıcı</span></div>
+          <div class="tk-chart" id="gunluk-tarif" data-draw="use-chart" data-source="usage"></div>
+          <h3>Toplam tarif (kişisel + aile)</h3>
+          <div class="tk-chart tk-short" id="tarif-buyumesi" data-draw="use-growth" data-source="usage_growth"></div>
+        </div>
+      </section>
+
+      <section class="tk-card tk-dl" id="indirmeler" data-card="" aria-label="Toplam indirme">
+        <div class="tk-h">
+          <h2>Toplam indirme</h2>
+          <div class="tk-pills" style="align-items:center">
+            <span class="tk-badge tk-badge-real" title="Google Play Console verisi, 27 Kasım 2026'da alındı">Play · 27 Kas</span>
+                        <button type="button" class="tk-icon" data-collapse="" aria-label="Küçült" hidden="" style="font-size:20px;line-height:1">×</button>
+          </div>
+        </div>
+        <div class="tk-dl-row">
+          <div class="tk-dl-stat">
+            <div class="tk-big dash-skeleton" data-draw="dl-total" data-source="install_stats" data-field="total" data-row="0"></div>
+            <div class="tk-muted">Son 28 gün: <span class="tk-change" data-draw="dl-28" data-source="install_stats" data-field="last28" data-row="0">—</span> indirme, önceki 28 güne göre <span class="tk-change" data-draw="dl-change" data-source="install_stats" data-field="change_pct" data-row="0">—</span></div>
+          </div>
+          <div class="tk-spark" id="indirme-egrisi" data-draw="dl-spark" data-source="installs"></div>
+        </div>
+        <div class="tk-full" hidden="">
+          <div class="tk-stats">
+            <div class="tk-stat"><div class="tk-muted">Kaldırma</div><div class="tk-stat-v" data-draw="dl-uninst" data-source="install_stats" data-field="uninstalls" data-row="0">—</div></div>
+            <div class="tk-stat"><div class="tk-muted">Aktif kurulum (indirme − kaldırma)</div><div class="tk-stat-v" data-draw="dl-net" data-source="install_stats" data-field="net" data-row="0">—</div></div>
+            <div class="tk-stat"><div class="tk-muted">Günlük ortalama (son 28 gün)</div><div class="tk-stat-v" data-draw="dl-avg" data-source="install_stats" data-field="avg28" data-row="0">—</div></div>
+            <div class="tk-stat"><div class="tk-muted">En iyi gün</div><div class="tk-stat-v" data-draw="dl-best" data-source="install_stats" data-field="best_n" data-row="0">—</div><div class="tk-muted" data-draw="dl-best-date" data-source="install_stats">—</div></div>
+          </div>
+          <div class="tk-h"><h3>Günlük indirme ve 7 günlük ortalama</h3>
+            <div class="tk-pills" role="group" aria-label="Zaman aralığı">
+              <button type="button" class="tk-btn" data-range="30" aria-pressed="false">30 gün</button>
+              <button type="button" class="tk-btn" data-range="60" aria-pressed="false">60 gün</button>
+              <button type="button" class="tk-btn" data-range="0" aria-pressed="true">Tümü</button>
+            </div>
+          </div>
+          <div class="tk-chart" id="gunluk-indirme" data-draw="dl-chart" data-source="installs"></div>
+          <h3>Haftanın gününe göre ortalama indirme</h3>
+          <div class="tk-week" id="gunlere-gore" data-draw="dl-week" data-source="install_weekday"></div>
+        </div>
+      </section>
+
+      <section class="tk-card tk-health tk-slot2" id="cikarma" data-card="" aria-label="Tarif çıkarma sağlığı">
+        <div class="tk-h">
+          <h2>Tarif çıkarma sağlığı</h2>
+          <div class="tk-pills" style="align-items:center">
+            <span class="tk-badge tk-badge-real" title="tarifkutusu.app sunucusundan saatte bir güncellenir">Canlı</span>
+                        <button type="button" class="tk-icon" data-collapse="" aria-label="Küçült" hidden="" style="font-size:20px;line-height:1">×</button>
+          </div>
+        </div>
+        <div class="tk-dl-stat">
+          <div class="tk-big dash-skeleton" data-draw="hl-rate" data-source="jobs_7d" data-field="rate" data-row="0"></div>
+          <div class="tk-muted">başarılı · son 7 gün, <span data-draw="hl-jobs" data-source="jobs_7d" data-field="jobs" data-row="0">—</span> iş, <span data-draw="hl-failed" data-source="jobs_7d" data-field="failed" data-row="0">—</span> hata</div>
+          <div class="tk-muted">Ortalama süre <span data-draw="hl-dur-avg" data-source="jobs_7d" data-field="avg_seconds" data-row="0">—</span> sn</div>
+        </div>
+        <div class="tk-muted tk-live-note" data-draw="live-note" data-source="live_stats">—</div>
+        <div class="tk-muted">Tarif nereden çıktı?</div>
+        <div class="tk-mbar" id="kaynak-yolu" data-draw="hl-methods" data-source="jobs_7d"></div>
+        <div class="tk-legend"><span><b style="background:var(--tk-c0)"></b>Açıklama</span><span><b style="background:var(--tk-c1)"></b>Altyazı</span><span><b style="background:var(--tk-c2)"></b>Ses</span></div>
+        <div class="tk-full" hidden="">
+          <div class="tk-stats">
+            <div class="tk-stat"><div class="tk-muted">Açıklamadan</div><div class="tk-stat-v" data-draw="hl-cap" data-source="jobs_7d" data-field="via_caption" data-row="0">—</div></div>
+            <div class="tk-stat"><div class="tk-muted">Altyazıdan</div><div class="tk-stat-v" data-draw="hl-sub" data-source="jobs_7d" data-field="via_subtitle" data-row="0">—</div></div>
+            <div class="tk-stat"><div class="tk-muted">Sesten (OpenAI)</div><div class="tk-stat-v" data-draw="hl-aud" data-source="jobs_7d" data-field="via_audio" data-row="0">—</div></div>
+          </div>
+          <div class="tk-h"><h3>Günlük paylaşım işleri (son 30 gün)</h3></div>
+          <div class="tk-legend"><span><b style="background:var(--tk-c0)"></b>Başarılı</span><span><b style="background:var(--color-bad)"></b>Hata</span></div>
+          <div class="tk-chart" id="gunluk-isler" data-draw="hl-chart" data-source="jobs"></div>
+          <h3>Ortalama süre (sn)</h3>
+          <div class="tk-chart tk-short" id="is-suresi" data-draw="hl-dur" data-source="jobs"></div>
+          <p class="tk-muted" style="margin:0">Yalnızca paylaşım panelinden gelen işler sayılır; uygulama içinden "Yeni Tarif Çıkar" bu karta girmez.</p>
+        </div>
+      </section>
+    </div>
+
+    <section class="tk-detail" id="detay" hidden="" aria-label="Güncelleme detayı">
+      <div class="tk-tabbar">
+        <div class="tk-tab">Güncelleme detayı</div>
+        <span class="tk-sp"></span>
+        <button type="button" class="tk-icon" data-step="-1" aria-label="Önceki güncelleme">▲</button>
+        <button type="button" class="tk-icon" data-step="1" aria-label="Sonraki güncelleme">▼</button>
+        <button type="button" class="tk-icon" id="detay-kapat" aria-label="Detayı kapat" style="font-size:20px;line-height:1">×</button>
+      </div>
+      <div class="tk-detail-body" data-draw="detail" data-source="updates"></div>
+    </section>
+  </div>
+</div>
+
+<script>
+(function(){
+  const trLoc = d3.timeFormatLocale({dateTime:"%e %B %Y %X",date:"%d.%m.%Y",time:"%H:%M:%S",periods:["",""],
+    days:["Pazar","Pazartesi","Salı","Çarşamba","Perşembe","Cuma","Cumartesi"],shortDays:["Paz","Pzt","Sal","Çar","Per","Cum","Cmt"],
+    months:["Ocak","Şubat","Mart","Nisan","Mayıs","Haziran","Temmuz","Ağustos","Eylül","Ekim","Kasım","Aralık"],
+    shortMonths:["Oca","Şub","Mar","Nis","May","Haz","Tem","Ağu","Eyl","Eki","Kas","Ara"]});
+  const numLoc = d3.formatLocale({decimal:",",thousands:".",grouping:[3],currency:["","₺"]});
+  const parse = (s) => s ? new Date(s + "T00:00:00Z") : null;
+  window.TK = {
+    c: ["#2F4A3D", "#C9911F", "#8BA58C"],
+    active: null, filter: "all", range: 0, revStars: 0, list: [],
+    long: (s) => s ? trLoc.utcFormat("%-d %B %Y")(parse(s)) : "Tarih yok",
+    short: (s) => s ? trLoc.utcFormat("%-d %b")(parse(s)) : "",
+    dShort: trLoc.utcFormat("%-d %b"),
+    dLong: trLoc.utcFormat("%-d %B %Y, %A"),
+    n: numLoc.format(",d"),
+    n1: numLoc.format(",.1f"),
+    parse,
+    statusClass: (s) => s === "Canlıda" ? "st-live" : s === "Planlanan" ? "st-plan" : "st-test",
+    statusLabel: (s) => s === "Planlanan" ? "Planlanan" : s === "Canlıda" ? "Canlıda" : "Test bekliyor",
+    msg(el, g, what){
+      el.classList.toggle("dash-skeleton", g.status === "loading");
+      if (g.status === "loading") { el.replaceChildren(); return; }
+      const p = document.createElement("div"); p.className = "tk-muted";
+      p.textContent = g.status === "error" ? (what + " yüklenemedi.") : "—";
+      el.replaceChildren(p);
+    }
+  };
+
+  // ---- İçerik animasyonları ----
+  // Panel ekrana sığsın diye grafik yükseklikleri pencere boyuna göre küçülür.
+  TK.chartH = (base) => Math.round(base * Math.min(1, Math.max(0.62, (window.innerHeight - 260) / 640)));
+  TK.motion = () => matchMedia("(prefers-reduced-motion: no-preference)").matches;
+  TK.growUntil = 0;
+  // Kart açılınca (ya da filtre değişince) kısa bir süre içinde çizilen grafik ve
+  // listeler "büyüyerek" gelir: çubuklar alttan uzar, çizgiler soldan sağa çizilir,
+  // satırlar sırayla belirir. Sonraki yeniden çizimler (genişlik değişimi vb.) sessiz.
+  TK.growIn = function(el){
+    if (!el || !TK.motion() || performance.now() > TK.growUntil) return;
+    el.animate([{opacity: 0, transform: "translateY(10px)"}, {opacity: 1, transform: "none"}], {duration: 220, easing: "cubic-bezier(.2,.8,.2,1)"});
+  };
+
+  // Güncelleme listesi: filtreli, planlananlar en üstte, sonra en yeniden eskiye
+  TK.buildList = function(rows){
+    const f = TK.filter;
+    const pick = rows.filter(r => f === "all" ? true : f === "done" ? r.status === "Canlıda" : f === "test" ? r.status === "Test bekliyor" : r.status === "Planlanan");
+    const rank = (r) => r.status === "Planlanan" ? 1 : 0;
+    return pick.slice().sort((a,b) => rank(a) - rank(b) || String(a.date||"").localeCompare(String(b.date||"")) || String(a.id).localeCompare(String(b.id)));
+  };
+  // İlk açılışta (ve filtre değişince) en son yapılan güncelleme seçili gelir.
+  TK.ensureActive = function(list){
+    if (TK.active == null) { let i = -1; list.forEach((r, k) => { if (r.status !== "Planlanan") i = k; }); TK.active = Math.max(0, i); }
+    if (TK.active >= list.length) TK.active = Math.max(0, list.length - 1);
+    return TK.active;
+  };
+  TK.step = function(d){
+    const n = TK.list.length; if (!n || TK.active == null) return;
+    const next = Math.max(0, Math.min(n - 1, TK.active + d));
+    if (next === TK.active) return;
+    TK.active = next;
+    TK.placeWheel(); dash.draw("wheel-count");
+    if (!document.getElementById("detay").hidden) dash.draw("detail");
+  };
+  TK.openDetail = function(){
+    const d = document.getElementById("detay");
+    d.hidden = false;
+    dash.draw("detail");
+    document.getElementById("tk").classList.add("has-detail");
+    TK.enter();
+    const c = document.getElementById("detay-kapat"); if (c) c.focus({preventScroll:true});
+  };
+  TK.closeDetail = function(){
+    const d = document.getElementById("detay"); d.hidden = true;
+    document.getElementById("tk").classList.remove("has-detail");
+    TK.leave();
+    const w = document.getElementById("cark"); if (w) w.focus({preventScroll:true});
+  };
+
+  // Hesaplanan değerler
+  dash.calc("update_counts", {inputs:["updates"], title:"Güncelleme sayıları", description:"Duruma göre güncelleme sayısı",
+    fn: (updates) => [{
+      done: updates.filter(u => u.status !== "Planlanan").length,
+      testing: updates.filter(u => u.status === "Test bekliyor").length,
+      planned: updates.filter(u => u.status === "Planlanan").length,
+      total: updates.length }]});
+
+  dash.calc("install_stats", {inputs:["installs"], title:"İndirme özeti", description:"Toplam indirme, kaldırma, son 28 gün ve önceki 28 gün",
+    fn: (installs) => {
+      const r = installs.map(d => ({date:d.date, i:+d.installs, u:+d.uninstalls})).sort((a,b) => a.date.localeCompare(b.date));
+      const sum = (arr, k) => arr.reduce((s, x) => s + x[k], 0);
+      const last = r.slice(-28), prev = r.slice(-56, -28);
+      const total = sum(r, "i"), uninstalls = sum(r, "u");
+      const last28 = sum(last, "i"), prev28 = sum(prev, "i");
+      const best = r.reduce((b, x) => x.i > b.i ? x : b, r[0] || {i:0, date:null});
+      return [{ total, uninstalls, net: total - uninstalls, last28, prev28,
+        change_pct: prev28 ? Math.round((last28 - prev28) / prev28 * 100) : null,
+        avg28: last.length ? Math.round(last28 / last.length * 10) / 10 : null,
+        best_n: best.i, best_date: best.date }];
+    }});
+
+  dash.calc("install_weekday", {inputs:["installs"], title:"Haftanın gününe göre indirme", description:"Her hafta günü için ortalama günlük indirme",
+    fn: (installs) => {
+      const names = ["Pzt","Sal","Çar","Per","Cum","Cmt","Paz"];
+      const acc = names.map(() => ({s:0, c:0}));
+      installs.forEach(d => { const k = (new Date(d.date + "T00:00:00Z").getUTCDay() + 6) % 7; acc[k].s += +d.installs; acc[k].c++; });
+      return names.map((gun, k) => ({gun, ortalama: acc[k].c ? Math.round(acc[k].s / acc[k].c * 10) / 10 : 0}));
+    }});
+
+  dash.calc("review_stats", {inputs:["reviews"], title:"Yorum özeti", description:"Ortalama puan ve yorum sayısı",
+    fn: (reviews) => [{ avg: reviews.length ? Math.round(reviews.reduce((s, r) => s + +r.rating, 0) / reviews.length * 10) / 10 : null, count: reviews.length }]});
+
+  dash.calc("review_dist", {inputs:["reviews"], title:"Puan dağılımı", description:"Her yıldız sayısı için yorum adedi",
+    fn: (reviews) => [5,4,3,2,1].map(stars => ({stars, n: reviews.filter(r => +r.rating === stars).length}))});
+
+  dash.calc("review_by_version", {inputs:["reviews"], title:"Sürüme göre puan", description:"Uygulama sürümüne göre ortalama puan",
+    fn: (reviews) => {
+      const g = d3.rollups(reviews, v => ({avg: Math.round(d3.mean(v, r => +r.rating) * 10) / 10, n: v.length}), r => r.version);
+      return g.map(([version, x]) => ({version, avg: x.avg, n: x.n})).sort((a,b) => String(b.version).localeCompare(String(a.version), "tr", {numeric:true}));
+    }});
+
+  // --- Dinleyiciler (sadece dinler, sınıf/hidden/aria ayarlar) ---
+  document.querySelectorAll("#tk [data-filter]").forEach(btn => btn.addEventListener("click", () => {
+    TK.filter = btn.getAttribute("data-filter"); TK.active = null;
+    document.querySelectorAll("#tk [data-filter]").forEach(b => b.setAttribute("aria-pressed", String(b === btn)));
+    dash.draw("wheel"); dash.draw("wheel-count");
+    if (!document.getElementById("detay").hidden) dash.draw("detail");
+  }));
+  document.querySelectorAll("#tk [data-step]").forEach(btn => btn.addEventListener("click", () => TK.step(+btn.getAttribute("data-step"))));
+  document.querySelectorAll("#detay-kapat").forEach(b => b.addEventListener("click", () => TK.requestClose(TK.closeDetail)));
+
+  const grid = document.getElementById("panel");
+  const CARD_DRAWS = {
+    indirmeler: ["dl-spark", "dl-chart", "dl-week"],
+    yorumlar: ["rv-dist", "rv-ver", "rv-list", "rv-filter-note"],
+    kullanim: ["use-chart", "use-growth"],
+    cikarma: ["hl-chart", "hl-dur"],
+  };
+  function setOpen(card, open){
+    if (!grid) return;
+    const prev = grid.querySelector("[data-card].is-open");
+    const motion = TK.motion(), ease = "cubic-bezier(.2,.8,.2,1)";
+    grid.querySelectorAll("[data-card]").forEach(c => {
+      const on = !!open && c === card;
+      if (on === c.classList.contains("is-open")) return;
+      c.classList.toggle("is-open", on);
+      c.setAttribute("aria-expanded", String(on));
+      c.scrollTop = 0;
+      c.querySelectorAll(".tk-full").forEach(f => { f.hidden = !on; });
+      c.querySelectorAll("[data-collapse]").forEach(b => { b.hidden = !on; });
+    });
+    grid.classList.toggle("has-open", !!open);
+    if (open) {
+      if (motion) card.animate([{opacity: .35, transform: "translateY(8px)"}, {opacity: 1, transform: "none"}], {duration: 180, easing: ease});
+      TK.enter();
+      // Önce kart görünsün, grafikler bir sonraki karede çizilsin.
+      requestAnimationFrame(() => setTimeout(() => {
+        if (!card.classList.contains("is-open")) return;
+        TK.growUntil = performance.now() + 400;
+        CARD_DRAWS[card.id].forEach(n => dash.draw(n));
+        TK.growUntil = 0;
+      }));
+    } else {
+      if (motion) grid.querySelectorAll("[data-card]").forEach(c => c.animate([{opacity: 0}, {opacity: 1}], {duration: 140, easing: "ease-out"}));
+      if (prev && prev.id === "indirmeler") requestAnimationFrame(() => dash.draw("dl-spark"));
+      TK.leave();
+    }
+  }
+  TK.setOpen = setOpen;
+  // Telefonda açılan kart/detay tam ekran gibi davranır; geri tuşu onu kapatır.
+  TK.phone = () => matchMedia("(max-width: 799px)").matches;
+  TK.enter = function(){
+    if (!TK.phone()) return;
+    if (!(history.state && history.state.tk)) { TK.backY = window.scrollY; history.pushState({tk: 1}, ""); }
+    window.scrollTo(0, 0);
+  };
+  TK.leave = function(){ if (TK.phone()) window.scrollTo(0, TK.backY || 0); };
+  TK.requestClose = (fn) => { if (TK.phone() && history.state && history.state.tk) history.back(); else fn(); };
+  history.scrollRestoration = "manual";
+  if (history.state && history.state.tk) history.replaceState(null, "");
+  window.addEventListener("popstate", () => {
+    if (!document.getElementById("detay").hidden) TK.closeDetail();
+    else if (grid.classList.contains("has-open")) setOpen(null, false);
+  });
+  // Panelin boyu, sayfanın kaydırılması gerekmesin diye görünen alana eşitlenir.
+  const tkRoot = document.getElementById("tk");
+  function fitHeight(){
+    if (!tkRoot) return;
+    const top = tkRoot.getBoundingClientRect().top + window.scrollY;
+    tkRoot.style.setProperty("--tk-h", Math.max(600, Math.floor(window.innerHeight - top)) + "px");
+  }
+  fitHeight();
+  window.addEventListener("resize", fitHeight);
+  document.querySelectorAll("#tk [data-collapse]").forEach(b => b.addEventListener("click", () => TK.requestClose(() => setOpen(null, false))));
+  // Kapalı karta tıklayınca (ya da Enter/Boşluk) büyür; kapatma sağ üstteki ✕ ile.
+  document.querySelectorAll("#tk [data-card]").forEach(c => {
+    c.setAttribute("tabindex", "0");
+    c.setAttribute("aria-expanded", "false");
+    c.addEventListener("click", (e) => {
+      if (c.classList.contains("is-open")) return;
+      if (e.target.closest("button, a, input, select, textarea")) return;
+      setOpen(c, true);
+    });
+    c.addEventListener("keydown", (e) => {
+      if ((e.key === "Enter" || e.key === " ") && e.target === c && !c.classList.contains("is-open")) { e.preventDefault(); setOpen(c, true); }
+    });
+  });
+  document.querySelectorAll("#tk [data-range]").forEach(btn => btn.addEventListener("click", () => {
+    TK.range = +btn.getAttribute("data-range");
+    TK.growUntil = performance.now() + 700;
+    document.querySelectorAll("#tk [data-range]").forEach(b => b.setAttribute("aria-pressed", String(b === btn)));
+    dash.draw("dl-chart");
+  }));
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    const d = document.getElementById("detay");
+    if (d && !d.hidden) { TK.closeDetail(); return; }
+    if (grid && grid.classList.contains("has-open")) setOpen(null, false);
+  });
+})();
+</script>
+
+<script>
+// --- Başlık cümlesi ---
+(function(){
+  const num = (name, field) => dash.draw(name, (el) => {
+    const g = dash.data("update_counts");
+    if (g.status !== "ok" || !g.data.length) { el.textContent = "—"; return; }
+    el.textContent = String(g.data[0][field]);
+  });
+  num("lede-done", "done"); num("lede-test", "testing"); num("lede-plan", "planned");
+  dash.draw("lede-last", (el) => {
+    const g = dash.data("updates");
+    if (g.status !== "ok") { el.textContent = "—"; return; }
+    const done = g.data.filter(u => u.status !== "Planlanan" && u.date).sort((a,b) => String(b.date).localeCompare(String(a.date)) || String(b.id).localeCompare(String(a.id)));
+    el.textContent = done.length ? `${done[0].title} (${TK.long(done[0].date)})` : "—";
+  });
+})();
+</script>
+
+<script>
+// --- Güncellemeler çarkı ---
+(function(){
+  const ITEM = 64, ACTIVE = 132;
+  function y(d, h){
+    const c = h / 2;
+    if (d === 0) return c - ACTIVE / 2;
+    if (d > 0) return c + ACTIVE / 2 + 6 + (d - 1) * ITEM;
+    return c - ACTIVE / 2 - 6 - (-d) * ITEM + 6;
+  }
+  dash.draw("wheel", {
+    mount(el){
+      let acc = 0, lastStep = 0;
+      el.addEventListener("wheel", (e) => {
+        e.preventDefault();
+        acc += Math.abs(e.deltaY) > Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+        const now = performance.now();
+        if (Math.abs(acc) >= 40 && now - lastStep > 70) { TK.step(acc > 0 ? 1 : -1); acc = 0; lastStep = now; }
+      }, {passive:false});
+      el.addEventListener("keydown", (e) => {
+        if (e.key === "ArrowDown" || e.key === "ArrowRight") { e.preventDefault(); TK.step(1); }
+        else if (e.key === "ArrowUp" || e.key === "ArrowLeft") { e.preventDefault(); TK.step(-1); }
+        else if (e.key === "Home") { e.preventDefault(); TK.step(-TK.active); }
+        else if (e.key === "End") { e.preventDefault(); TK.step(TK.list.length); }
+        else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (TK.list.length) TK.openDetail(); }
+      });
+      let startY = null, moved = 0, base = 0;
+      el.addEventListener("pointerdown", (e) => { startY = e.clientY; moved = 0; base = 0; el.classList.add("is-drag"); try { el.setPointerCapture(e.pointerId); } catch {} });
+      el.addEventListener("pointermove", (e) => {
+        if (startY === null) return;
+        const dy = startY - e.clientY; moved = Math.max(moved, Math.abs(dy));
+        const steps = Math.trunc(dy / 46);
+        if (steps !== base) { TK.step(steps - base); base = steps; }
+      });
+      const end = (e) => {
+        if (startY === null) return;
+        el.classList.remove("is-drag");
+        const wasClick = moved < 6; startY = null;
+        if (wasClick) {
+          const item = document.elementFromPoint(e.clientX, e.clientY)?.closest?.(".tk-item");
+          if (item && el.contains(item)) {
+            const i = +item.getAttribute("data-i");
+            if (i !== TK.active) TK.step(i - TK.active);
+            TK.openDetail();
+          }
+        }
+      };
+      el.addEventListener("pointerup", end);
+      el.addEventListener("pointercancel", () => { startY = null; el.classList.remove("is-drag"); });
+      return {};
+    },
+    update(el){
+      const g = dash.data("updates");
+      if (g.status !== "ok") { TK.msg(el, g, "Güncellemeler"); return; }
+      el.classList.remove("dash-skeleton");
+      TK.list = TK.buildList(g.data);
+      TK.ensureActive(TK.list);
+      const h = el.clientHeight || 420;
+      if (!TK.list.length) {
+        const p = document.createElement("div"); p.className = "tk-muted"; p.style.padding = "16px";
+        p.textContent = "Bu filtrede güncelleme yok.";
+        el.replaceChildren(p); return;
+      }
+      el.querySelectorAll(":scope > .tk-muted").forEach(n => n.remove());
+      const sel = d3.select(el).selectAll(".tk-item").data(TK.list, d => d.id);
+      sel.exit().remove();
+      const enter = sel.enter().append("div").attr("class", "tk-item").attr("role", "option");
+      const top = enter.append("div").attr("class", "tk-item-top");
+      top.append("span").attr("class", "tk-chip");
+      top.append("span").attr("class", "tk-item-date");
+      top.append("span").attr("class", "tk-item-area");
+      enter.append("div").attr("class", "tk-item-title");
+      enter.append("div").attr("class", "tk-item-sum");
+      const all = enter.merge(sel);
+      all.order();
+      enter.each(function(d){
+        const n = d3.select(this);
+        n.select(".tk-chip").attr("class", "tk-chip " + TK.statusClass(d.status)).text(TK.statusLabel(d.status));
+        n.select(".tk-item-date").text(d.status === "Planlanan" ? "Konuşuldu" : TK.long(d.date));
+        n.select(".tk-item-area").text("· " + (d.area || "") + (d.apk ? " · " + d.apk : ""));
+        n.select(".tk-item-title").text(d.title || "");
+        n.select(".tk-item-sum").text(d.summary || "");
+      });
+      TK.wheelNodes = all.nodes(); TK.wheelH = h;
+      TK.wheelNodes.forEach((n, i) => { n.dataset.i = i; n.__k = null; });
+      TK.placeWheel();
+    }
+  });
+  TK.placeWheel = function(){
+    const h = TK.wheelH;
+    (TK.wheelNodes || []).forEach((n, i) => {
+      const dd = i - TK.active, ad = Math.abs(dd), k = ad > 5 ? (dd > 0 ? 9 : -9) : dd;
+      if (n.__k === k) return;
+      const far = ad > 5, on = dd === 0;
+      n.__k = k;
+      n.classList.toggle("is-active", on);
+      n.setAttribute("aria-selected", String(on));
+      n.style.display = far ? "none" : "";
+      if (far) return;
+      n.style.transform = `translateY(${y(dd, h)}px) scale(${on ? 1 : Math.max(0.78, 1 - ad * 0.05)})`;
+      n.style.opacity = ad > 4 ? 0 : on ? 1 : Math.max(0.15, 1 - ad * 0.17);
+      n.style.zIndex = 20 - ad;
+    });
+  };
+  dash.draw("wheel-count", (el) => {
+    const g = dash.data("updates");
+    if (g.status !== "ok") { el.textContent = "—"; return; }
+    const list = TK.buildList(g.data);
+    el.textContent = list.length ? `${TK.ensureActive(list) + 1} / ${list.length}` : "0";
+  });
+
+  dash.draw("detail", (el) => {
+    const g = dash.data("updates");
+    if (g.status !== "ok") { TK.msg(el, g, "Güncelleme"); return; }
+    const list = TK.buildList(g.data);
+    const u = list[TK.ensureActive(list)];
+    el.replaceChildren();
+    if (!u) { el.textContent = "Seçili güncelleme yok."; return; }
+    const meta = document.createElement("div"); meta.className = "tk-d-meta";
+    const chip = document.createElement("span"); chip.className = "tk-chip " + TK.statusClass(u.status); chip.textContent = TK.statusLabel(u.status);
+    const date = document.createElement("span"); date.textContent = u.status === "Planlanan" ? "Claude ile konuşuldu, henüz yapılmadı" : TK.long(u.date);
+    meta.append(chip, date);
+    if (u.area) { const a = document.createElement("span"); a.textContent = "· " + u.area; meta.append(a); }
+    if (u.apk) { const a = document.createElement("span"); a.textContent = "· APK " + u.apk; meta.append(a); }
+    const pos = document.createElement("span"); pos.textContent = `· ${list.indexOf(u) + 1} / ${list.length}`; meta.append(pos);
+    const h = document.createElement("h2"); h.className = "tk-d-title"; h.textContent = u.title || "";
+    const s = document.createElement("p"); s.className = "tk-d-sum"; s.textContent = u.summary || "";
+    const sub = document.createElement("h3"); sub.style.margin = "0 0 8px"; sub.style.fontSize = "var(--cds-font-size-body)";
+    sub.textContent = u.status === "Planlanan" ? "Konuşulan fikirler" : "Neler yapıldı";
+    const ul = document.createElement("ul"); ul.className = "tk-d-list";
+    String(u.details || "").split("\n").map(x => x.trim()).filter(Boolean).forEach(line => { const li = document.createElement("li"); li.textContent = line; ul.append(li); });
+    el.append(meta, h, s, sub, ul);
+    if (u.tested) {
+      const box = document.createElement("div"); box.className = "tk-d-box";
+      const b = document.createElement("b"); b.textContent = "Test durumu: ";
+      box.append(b, document.createTextNode(u.tested));
+      el.append(box);
+    }
+    el.scrollTop = 0;
+  });
+})();
+</script>
+
+<script>
+// --- İndirmeler ---
+(function(){
+  const statNum = (name, field, fmt) => dash.draw(name, (el) => {
+    const g = dash.data("install_stats");
+    el.classList.toggle("dash-skeleton", g.status === "loading");
+    if (g.status !== "ok" || !g.data.length || g.data[0][field] == null) { el.textContent = g.status === "error" ? "Yüklenemedi" : "—"; return; }
+    el.textContent = fmt(g.data[0][field]);
+  });
+  statNum("dl-total", "total", TK.n);
+  statNum("dl-28", "last28", TK.n);
+  statNum("dl-uninst", "uninstalls", TK.n);
+  statNum("dl-net", "net", TK.n);
+  statNum("dl-avg", "avg28", TK.n1);
+  statNum("dl-best", "best_n", TK.n);
+  dash.draw("dl-best-date", (el) => {
+    const g = dash.data("install_stats");
+    el.textContent = g.status === "ok" && g.data.length && g.data[0].best_date ? TK.long(g.data[0].best_date) : "—";
+  });
+  dash.draw("dl-change", (el) => {
+    const g = dash.data("install_stats");
+    if (g.status !== "ok" || !g.data.length || g.data[0].change_pct == null) { el.textContent = "—"; el.className = "tk-change"; return; }
+    const c = g.data[0].change_pct;
+    el.textContent = (c > 0 ? "+" : c < 0 ? "−" : "") + Math.abs(c) + "%";
+    el.className = "tk-change " + (c > 0 ? "tk-up" : c < 0 ? "tk-down" : "");
+  });
+
+  const rowsOf = (g) => g.data.map(d => ({date: d.date, t: TK.parse(d.date), n: +d.installs})).sort((a,b) => a.t - b.t);
+
+  dash.draw("dl-spark", (el) => {
+    const g = dash.data("installs");
+    if (g.status !== "ok" || !g.data.length) { el.replaceChildren(); return; }
+    const rows = rowsOf(g); let cum = 0; rows.forEach(r => { cum += r.n; r.c = cum; });
+    const W = Math.max(120, el.clientWidth), H = 64;
+    const x = d3.scaleUtc().domain(d3.extent(rows, r => r.t)).range([2, W - 2]);
+    const y = d3.scaleLinear().domain([0, cum]).range([H - 2, 4]);
+    el.replaceChildren();
+    const svg = d3.select(el).append("svg").attr("width", W).attr("height", H).attr("role", "img")
+      .attr("aria-label", `Birikimli indirme eğrisi: ${TK.dShort(rows[0].t)} – ${TK.dShort(rows[rows.length-1].t)}`);
+    svg.append("path").datum(rows).attr("d", d3.area().x(r => x(r.t)).y0(H - 2).y1(r => y(r.c)))
+      .style("fill", TK.c[0]).style("opacity", .16);
+    svg.append("path").datum(rows).attr("d", d3.line().x(r => x(r.t)).y(r => y(r.c)))
+      .style("fill", "none").style("stroke", TK.c[0]).style("stroke-width", 2);
+    const tip = d3.select(el).append("div").attr("class", "tk-tip").style("display", "none");
+    svg.on("pointermove", (e) => {
+      const [mx] = d3.pointer(e); const i = Math.max(0, Math.min(rows.length - 1, d3.bisector(r => r.t).center(rows, x.invert(mx))));
+      const r = rows[i];
+      tip.style("display", null).html("");
+      tip.append("div").text(TK.dLong(r.t));
+      tip.append("div").text("Toplam: " + TK.n(r.c));
+      const tw = tip.node().offsetWidth;
+      tip.style("left", Math.max(0, Math.min(W - tw, x(r.t) - tw / 2)) + "px").style("top", "-46px");
+    }).on("pointerleave", () => tip.style("display", "none"));
+  });
+
+  dash.draw("dl-chart", (el) => {
+    const g = dash.data("installs");
+    if (g.status !== "ok") { TK.msg(el, g, "İndirme grafiği"); return; }
+    el.classList.remove("dash-skeleton");
+    let rows = rowsOf(g);
+    if (!rows.length) { el.textContent = "Henüz veri yok."; return; }
+    rows.forEach((r, i) => { const w = rows.slice(Math.max(0, i - 6), i + 1); r.avg = d3.mean(w, d => d.n); });
+    if (TK.range) rows = rows.slice(-TK.range);
+    const W = Math.max(260, el.clientWidth), H = TK.chartH(240), m = {t: 12, r: 8, b: 26, l: 34};
+    el.replaceChildren();
+    const svg = d3.select(el).append("svg").attr("width", W).attr("height", H).attr("role", "img")
+      .attr("aria-label", `Günlük indirme çubukları ve 7 günlük ortalama çizgisi, ${TK.dShort(rows[0].t)} – ${TK.dShort(rows[rows.length-1].t)}`);
+    const x = d3.scaleBand().domain(rows.map(r => r.date)).range([m.l, W - m.r]).padding(0.18);
+    const y = d3.scaleLinear().domain([0, d3.max(rows, r => r.n) || 1]).nice().range([H - m.b, m.t]);
+    svg.append("g").selectAll("line").data(y.ticks(4)).join("line")
+      .attr("x1", m.l).attr("x2", W - m.r).attr("y1", d => y(d)).attr("y2", d => y(d)).style("stroke", "var(--cds-chart-grid)");
+    svg.append("g").selectAll("text").data(y.ticks(4)).join("text")
+      .attr("x", m.l - 6).attr("y", d => y(d)).attr("dy", "0.32em").attr("text-anchor", "end").text(d => TK.n(d));
+    svg.append("g").selectAll("rect").data(rows).join("rect")
+      .attr("x", r => x(r.date)).attr("width", x.bandwidth()).attr("y", r => y(r.n)).attr("height", r => y(0) - y(r.n))
+      .attr("rx", Math.min(2, x.bandwidth() / 3)).style("fill", TK.c[0]).style("opacity", .85);
+    svg.append("path").datum(rows).attr("d", d3.line().x(r => x(r.date) + x.bandwidth() / 2).y(r => y(r.avg)))
+      .style("fill", "none").style("stroke", TK.c[1]).style("stroke-width", 2.2);
+    const every = Math.max(1, Math.ceil(rows.length / Math.max(2, Math.floor((W - m.l) / 70))));
+    svg.append("g").selectAll("text").data(rows.filter((r, i) => i % every === 0)).join("text")
+      .attr("x", r => x(r.date) + x.bandwidth() / 2).attr("y", H - 8).attr("text-anchor", "middle").text(r => TK.dShort(r.t));
+    const tip = d3.select(el).append("div").attr("class", "tk-tip").style("display", "none");
+    const hl = svg.append("rect").style("fill", "var(--cds-chart-reference)").style("opacity", .12).style("display", "none").attr("y", m.t).attr("height", H - m.b - m.t);
+    svg.on("pointermove", (e) => {
+      const [mx] = d3.pointer(e);
+      const i = Math.max(0, Math.min(rows.length - 1, Math.floor((mx - m.l) / x.step())));
+      const r = rows[i];
+      hl.style("display", null).attr("x", x(r.date) - x.step() * x.paddingInner() / 2).attr("width", x.step());
+      tip.style("display", null).html("");
+      tip.append("div").text(TK.dLong(r.t));
+      const a = tip.append("div"); a.append("span").text("İndirme: "); a.append("b").text(TK.n(r.n));
+      const b = tip.append("div"); b.append("span").text("7 gün ort.: "); b.append("b").text(TK.n1(r.avg));
+      const tw = tip.node().offsetWidth, cx = x(r.date) + x.bandwidth() / 2;
+      tip.style("left", (cx + 12 + tw > W ? cx - tw - 12 : cx + 12) + "px").style("top", "8px");
+    }).on("pointerleave", () => { tip.style("display", "none"); hl.style("display", "none"); });
+    TK.growIn(el);
+  });
+
+  dash.draw("dl-week", (el) => {
+    const g = dash.data("install_weekday");
+    if (g.status !== "ok") { TK.msg(el, g, "Gün dağılımı"); return; }
+    el.classList.remove("dash-skeleton");
+    const rows = g.data, W = Math.max(240, el.clientWidth), H = TK.chartH(130), m = {t: 20, r: 4, b: 22, l: 4};
+    el.replaceChildren();
+    const svg = d3.select(el).append("svg").attr("width", W).attr("height", H).attr("role", "img").attr("aria-label", "Haftanın günlerine göre ortalama günlük indirme");
+    const x = d3.scaleBand().domain(rows.map(r => r.gun)).range([m.l, W - m.r]).padding(0.3);
+    const y = d3.scaleLinear().domain([0, d3.max(rows, r => r.ortalama) || 1]).range([H - m.b, m.t]);
+    const best = d3.max(rows, r => r.ortalama);
+    svg.selectAll("rect").data(rows).join("rect").attr("x", r => x(r.gun)).attr("width", x.bandwidth())
+      .attr("y", r => y(r.ortalama)).attr("height", r => y(0) - y(r.ortalama)).attr("rx", 3)
+      .style("fill", r => r.ortalama === best ? TK.c[1] : TK.c[0]);
+    svg.selectAll("text.v").data(rows).join("text").attr("class", "v").attr("x", r => x(r.gun) + x.bandwidth() / 2).attr("y", r => y(r.ortalama) - 5)
+      .attr("text-anchor", "middle").text(r => TK.n1(r.ortalama));
+    svg.selectAll("text.l").data(rows).join("text").attr("class", "l").attr("x", r => x(r.gun) + x.bandwidth() / 2).attr("y", H - 6)
+      .attr("text-anchor", "middle").text(r => r.gun);
+    TK.growIn(el);
+  });
+})();
+</script>
+
+<script>
+// --- Yorumlar ---
+(function(){
+  const stars = (n) => "★".repeat(Math.round(n)) + "☆".repeat(5 - Math.round(n));
+  dash.draw("rv-avg", (el) => {
+    const g = dash.data("review_stats");
+    el.classList.toggle("dash-skeleton", g.status === "loading");
+    el.textContent = g.status === "ok" && g.data.length && g.data[0].avg != null ? TK.n1(g.data[0].avg) : (g.status === "error" ? "Yüklenemedi" : "—");
+  });
+  dash.draw("rv-stars", (el) => {
+    const g = dash.data("review_stats");
+    el.textContent = g.status === "ok" && g.data.length && g.data[0].avg != null ? stars(g.data[0].avg) : "—";
+  });
+  dash.draw("rv-count", (el) => {
+    const g = dash.data("review_stats");
+    el.textContent = g.status === "ok" && g.data.length ? TK.n(g.data[0].count) : "—";
+  });
+
+  function reviewEl(r){
+    const box = document.createElement("div"); box.className = "tk-rv";
+    const meta = document.createElement("div"); meta.className = "tk-rv-meta";
+    const st = document.createElement("span"); st.className = "tk-stars"; st.style.fontSize = ".9rem"; st.textContent = stars(+r.rating);
+    const who = document.createElement("span"); who.textContent = r.author || "Anonim";
+    const when = document.createElement("span"); when.textContent = "· " + TK.long(r.date) + (r.version ? " · " + r.version : "");
+    meta.append(st, who, when);
+    const p = document.createElement("p"); p.textContent = r.text || "";
+    box.append(meta, p);
+    return box;
+  }
+  const sorted = (g) => g.data.slice().sort((a,b) => String(b.date).localeCompare(String(a.date)));
+
+  dash.draw("rv-latest", (el) => {
+    const g = dash.data("reviews");
+    if (g.status !== "ok") { TK.msg(el, g, "Yorumlar"); return; }
+    el.classList.remove("dash-skeleton");
+    if (!g.data.length) {
+      const p = document.createElement("div"); p.className = "tk-empty-note";
+      p.textContent = "Henüz Play Store yorumu yok. Uygulama kapalı testte; herkese açık yayından sonra yorumlar burada görünecek.";
+      el.replaceChildren(p); return;
+    }
+    el.replaceChildren(...sorted(g).slice(0, 3).map(reviewEl));
+  });
+
+  dash.draw("rv-dist", (el) => {
+    const g = dash.data("review_dist");
+    if (g.status !== "ok") { TK.msg(el, g, "Puan dağılımı"); return; }
+    el.classList.remove("dash-skeleton");
+    const max = d3.max(g.data, r => r.n) || 1;
+    el.replaceChildren(...g.data.map((r) => {
+      const b = document.createElement("button"); b.type = "button"; b.className = "tk-dist-row" + (TK.revStars === r.stars ? " is-on" : "");
+      b.setAttribute("aria-pressed", String(TK.revStars === r.stars));
+      const l = document.createElement("span"); l.textContent = r.stars + " ★";
+      const bar = document.createElement("span"); bar.className = "tk-dist-bar";
+      const fill = document.createElement("i"); fill.style.width = (r.n / max * 100) + "%"; fill.style.background = r.stars >= 4 ? "var(--color-ok)" : r.stars === 3 ? "var(--color-warn)" : "var(--color-bad)";
+      bar.append(fill);
+      const n = document.createElement("span"); n.className = "tk-dist-n"; n.textContent = String(r.n);
+      b.append(l, bar, n);
+      b.addEventListener("click", () => { TK.growUntil = performance.now() + 700; TK.revStars = TK.revStars === r.stars ? 0 : r.stars; dash.draw("rv-dist"); dash.draw("rv-list"); dash.draw("rv-filter-note"); });
+      return b;
+    }));
+    TK.growIn(el);
+  });
+
+  dash.draw("rv-ver", (el) => {
+    const g = dash.data("review_by_version");
+    if (g.status !== "ok") { TK.msg(el, g, "Sürüm puanları"); return; }
+    el.classList.remove("dash-skeleton");
+    el.replaceChildren(...g.data.map(r => {
+      const d = document.createElement("div");
+      const a = document.createElement("span"); a.textContent = r.version || "?";
+      const b = document.createElement("span"); b.textContent = `${TK.n1(r.avg)} ★ · ${r.n} yorum`;
+      d.append(a, b); return d;
+    }));
+    TK.growIn(el);
+  });
+
+  dash.draw("rv-filter-note", (el) => {
+    el.textContent = TK.revStars ? `Sadece ${TK.revStars} ★ — kaldırmak için satıra tekrar tıkla` : "Tüm puanlar";
+  });
+
+  dash.draw("rv-list", (el) => {
+    const g = dash.data("reviews");
+    if (g.status !== "ok") { TK.msg(el, g, "Yorumlar"); return; }
+    el.classList.remove("dash-skeleton");
+    const rows = sorted(g).filter(r => !TK.revStars || +r.rating === TK.revStars);
+    if (!rows.length) { el.textContent = g.data.length ? "Bu puanda yorum yok." : "Henüz yorum yok."; return; }
+    el.replaceChildren(...rows.map(reviewEl));
+    TK.growIn(el);
+  });
+})();
+</script>
+
+<script>
+// --- Canlı kullanım ve tarif çıkarma sağlığı ---
+(function(){
+  document.querySelectorAll("#tk").forEach((el) => {
+    el.style.setProperty("--tk-c0", TK.c[0]);
+    el.style.setProperty("--tk-c1", TK.c[1]);
+    el.style.setProperty("--tk-c2", TK.c[2]);
+  });
+
+  // Sunucunun saatlik özeti tek bir belgede (live_stats) duruyor; kartlar onu satırlara ayırıyor.
+  const liveRows = (live_stats, key) => {
+    const d = live_stats && live_stats[0];
+    if (!d) return [];
+    let v = d[key];
+    if (typeof v === "string") { try { v = JSON.parse(v); } catch { v = null; } }
+    return Array.isArray(v) ? v : (v && typeof v === "object" ? [v] : []);
+  };
+  dash.calc("usage", {inputs:["live_stats"], title:"Günlük kullanım", description:"Son 30 gün: yeni tarif, tarif ekleyen kullanıcı, AI çağrısı",
+    fn: (live_stats) => liveRows(live_stats, "usage")});
+  dash.calc("usage_summary", {inputs:["live_stats"], title:"Kullanım özeti (sunucu)", description:"Kullanıcı, Plus, aile ve tarif toplamları",
+    fn: (live_stats) => liveRows(live_stats, "summary")});
+  dash.calc("jobs", {inputs:["live_stats"], title:"Günlük paylaşım işleri", description:"Paylaşım panelinden gelen işlerin günlük sonucu ve kaynak yolu",
+    fn: (live_stats) => liveRows(live_stats, "jobs")});
+  dash.calc("usage_growth", {inputs:["usage", "usage_summary"], title:"Toplam tarif", description:"Bugünkü toplamdan geriye, sonraki günlerin yeni tarifleri düşülerek",
+    fn: (usage, usage_summary) => {
+      const r = usage.slice().sort((a,b) => String(a.date).localeCompare(String(b.date)));
+      const sm = usage_summary[0] || {};
+      let total = (+sm.personal_recipes || 0) + (+sm.family_recipes || 0);
+      const out = [];
+      for (let i = r.length - 1; i >= 0; i--) { out.push({date: r[i].date, total_recipes: total}); total -= (+r[i].new_recipes || 0); }
+      return out.reverse();
+    }});
+  dash.calc("usage_recent", {inputs:["usage", "usage_summary"], title:"Kullanım özeti", description:"Bugün ve son 7 günün toplamları, toplam tarif",
+    fn: (usage, usage_summary) => {
+      const r = usage.slice().sort((a,b) => String(a.date).localeCompare(String(b.date)));
+      const last = r[r.length - 1] || {};
+      const week = r.slice(-7);
+      const sum = (k) => week.reduce((s, x) => s + (+x[k] || 0), 0);
+      const sm = usage_summary[0] || {};
+      return [{
+        today: +last.new_recipes || 0,
+        active_today: +last.active_users || 0,
+        ai_today: +sm.ai_calls_today || 0,
+        last7: sum("new_recipes"),
+        active7: +sm.active_users_7d || 0,
+        recipes_total: (+sm.personal_recipes || 0) + (+sm.family_recipes || 0),
+      }];
+    }});
+  dash.draw("live-note", (el) => {
+    const g = dash.data("live_stats");
+    const d = g.status === "ok" && g.data[0];
+    if (!d || !d.generatedAt) { el.textContent = g.status === "error" ? "Canlı veri okunamadı." : "Canlı veri henüz gelmedi; sunucu bağlantısı kuruluyor."; return; }
+    const t = new Date(d.generatedAt);
+    el.textContent = "Son güncelleme: " + t.toLocaleString("tr-TR", {day: "numeric", month: "long", hour: "2-digit", minute: "2-digit"});
+  });
+
+  dash.calc("jobs_7d", {inputs:["jobs"], title:"Son 7 gün paylaşım işleri", description:"Son 7 günün iş, hata, başarı oranı ve kaynak yolu toplamları",
+    fn: (jobs) => {
+      const week = jobs.slice().sort((a,b) => String(a.date).localeCompare(String(b.date))).slice(-7);
+      const sum = (k) => week.reduce((s, x) => s + (+x[k] || 0), 0);
+      const ok = sum("ok"), failed = sum("failed");
+      const withDur = week.filter(x => x.median_seconds != null && x.median_seconds !== "");
+      return [{
+        jobs: sum("jobs"), ok, failed,
+        rate: ok + failed ? Math.round(ok / (ok + failed) * 1000) / 10 : null,
+        avg_seconds: withDur.length ? Math.round(withDur.reduce((s, x) => s + +x.median_seconds, 0) / withDur.length * 10) / 10 : null,
+        via_caption: sum("via_caption"), via_subtitle: sum("via_subtitle"), via_audio: sum("via_audio"),
+      }];
+    }});
+
+  const num = (name, source, field, fmt = TK.n, suffix = "") => dash.draw(name, (el) => {
+    const g = dash.data(source);
+    el.classList.toggle("dash-skeleton", g.status === "loading");
+    const v = g.status === "ok" && g.data.length ? g.data[0][field] : null;
+    el.textContent = v == null || v === "" ? (g.status === "error" ? "Yüklenemedi" : "—") : fmt(+v) + suffix;
+  });
+  num("use-users", "usage_summary", "users");
+  num("use-plus", "usage_summary", "plus_users");
+  num("use-fam", "usage_summary", "families");
+  num("use-personal", "usage_summary", "personal_recipes");
+  num("use-family", "usage_summary", "family_recipes");
+  num("use-today", "usage_recent", "today");
+  num("use-recipes", "usage_recent", "recipes_total");
+  num("use-last7", "usage_recent", "last7");
+  num("use-newusers", "usage_recent", "active7");
+  num("use-active", "usage_recent", "active_today");
+  num("use-ai", "usage_recent", "ai_today");
+  num("hl-jobs", "jobs_7d", "jobs");
+  num("hl-failed", "jobs_7d", "failed");
+  num("hl-cap", "jobs_7d", "via_caption");
+  num("hl-sub", "jobs_7d", "via_subtitle");
+  num("hl-aud", "jobs_7d", "via_audio");
+  num("hl-dur-avg", "jobs_7d", "avg_seconds", TK.n1);
+  dash.draw("hl-rate", (el) => {
+    const g = dash.data("jobs_7d");
+    el.classList.toggle("dash-skeleton", g.status === "loading");
+    const v = g.status === "ok" && g.data.length ? g.data[0].rate : null;
+    el.classList.remove("tk-ok", "tk-warn", "tk-bad");
+    if (v == null) { el.textContent = g.status === "error" ? "Yüklenemedi" : "—"; return; }
+    el.textContent = TK.n1(v) + "%";
+    el.classList.add(v >= 90 ? "tk-ok" : v >= 75 ? "tk-warn" : "tk-bad");
+  });
+
+  dash.draw("hl-methods", (el) => {
+    const g = dash.data("jobs_7d");
+    if (g.status !== "ok" || !g.data.length) { el.replaceChildren(); return; }
+    const r = g.data[0];
+    const parts = [["via_caption", "var(--tk-c0)", "Açıklama"], ["via_subtitle", "var(--tk-c1)", "Altyazı"], ["via_audio", "var(--tk-c2)", "Ses"]];
+    const total = parts.reduce((s, [k]) => s + (+r[k] || 0), 0) || 1;
+    el.replaceChildren(...parts.map(([k, c, label]) => {
+      const i = document.createElement("i");
+      i.style.width = ((+r[k] || 0) / total * 100) + "%";
+      i.style.background = c;
+      i.setAttribute("aria-label", `${label}: ${r[k]}`);
+      return i;
+    }));
+    el.setAttribute("role", "img");
+    el.setAttribute("aria-label", parts.map(([k, , label]) => `${label} ${r[k]}`).join(", "));
+  });
+
+  // Ortak çizim: günlük çubuk (yığılı olabilir) + isteğe bağlı çizgi, ipucu ile.
+  function barLine(el, rows, opt) {
+    const W = Math.max(240, el.clientWidth), H = TK.chartH(opt.height || 220), m = {t: 12, r: 8, b: 26, l: 38};
+    el.replaceChildren();
+    if (!rows.length) { el.textContent = "Henüz veri yok."; return; }
+    const svg = d3.select(el).append("svg").attr("width", W).attr("height", H).attr("role", "img").attr("aria-label", opt.aria);
+    const x = d3.scaleBand().domain(rows.map(r => r.date)).range([m.l, W - m.r]).padding(0.18);
+    const barMax = d3.max(rows, r => (opt.bars || []).reduce((s, b) => s + (+r[b.key] || 0), 0)) || 0;
+    const lineMax = opt.line ? d3.max(rows, r => +r[opt.line.key] || 0) : 0;
+    const y = d3.scaleLinear().domain([opt.line && opt.line.min != null ? opt.line.min : 0, Math.max(barMax, lineMax) || 1]).nice().range([H - m.b, m.t]);
+    svg.append("g").selectAll("line").data(y.ticks(4)).join("line").attr("x1", m.l).attr("x2", W - m.r).attr("y1", d => y(d)).attr("y2", d => y(d)).style("stroke", "var(--cds-chart-grid)");
+    svg.append("g").selectAll("text").data(y.ticks(4)).join("text").attr("x", m.l - 6).attr("y", d => y(d)).attr("dy", "0.32em").attr("text-anchor", "end").text(d => TK.n(d));
+    (opt.bars || []).forEach((b, bi) => {
+      svg.append("g").selectAll("rect").data(rows).join("rect")
+        .attr("x", r => x(r.date)).attr("width", x.bandwidth())
+        .attr("y", r => y(opt.bars.slice(0, bi + 1).reduce((s, bb) => s + (+r[bb.key] || 0), 0)))
+        .attr("height", r => y(0) - y(+r[b.key] || 0)).style("fill", b.color);
+    });
+    if (opt.line) {
+      const L = opt.line;
+      svg.append("path").datum(rows).attr("d", d3.line().x(r => x(r.date) + x.bandwidth() / 2).y(r => y(+r[L.key] || 0)))
+        .style("fill", "none").style("stroke", L.color).style("stroke-width", 2.2);
+      if (L.dots) svg.append("g").selectAll("circle").data(rows).join("circle").attr("cx", r => x(r.date) + x.bandwidth() / 2).attr("cy", r => y(+r[L.key] || 0)).attr("r", 2.4).style("fill", L.color);
+    }
+    const every = Math.max(1, Math.ceil(rows.length / Math.max(2, Math.floor((W - m.l) / 70))));
+    svg.append("g").selectAll("text").data(rows.filter((r, i) => i % every === 0)).join("text")
+      .attr("x", r => x(r.date) + x.bandwidth() / 2).attr("y", H - 8).attr("text-anchor", "middle").text(r => TK.short(r.date));
+    const tip = d3.select(el).append("div").attr("class", "tk-tip").style("display", "none");
+    const hl = svg.append("rect").style("fill", "var(--cds-chart-reference)").style("opacity", .12).style("display", "none").attr("y", m.t).attr("height", H - m.b - m.t);
+    svg.on("pointermove", (e) => {
+      const [mx] = d3.pointer(e);
+      const i = Math.max(0, Math.min(rows.length - 1, Math.floor((mx - m.l) / x.step())));
+      const r = rows[i];
+      hl.style("display", null).attr("x", x(r.date) - x.step() * x.paddingInner() / 2).attr("width", x.step());
+      tip.style("display", null).html("");
+      tip.append("div").text(TK.long(r.date));
+      [...(opt.bars || []), ...(opt.line ? [opt.line] : [])].forEach(s => {
+        const d = tip.append("div"); d.append("span").text(s.label + ": "); d.append("b").text((s.fmt || TK.n)(+r[s.key] || 0));
+      });
+      const tw = tip.node().offsetWidth, cx = x(r.date) + x.bandwidth() / 2;
+      tip.style("left", (cx + 12 + tw > W ? cx - tw - 12 : cx + 12) + "px").style("top", "8px");
+    }).on("pointerleave", () => { tip.style("display", "none"); hl.style("display", "none"); });
+    TK.growIn(el);
+  }
+  const sortedRows = (g) => g.data.slice().sort((a,b) => String(a.date).localeCompare(String(b.date)));
+
+  dash.draw("use-chart", (el) => {
+    const g = dash.data("usage");
+    if (g.status !== "ok") { TK.msg(el, g, "Kullanım grafiği"); return; }
+    el.classList.remove("dash-skeleton");
+    barLine(el, sortedRows(g), {aria: "Son 30 günde günlük yeni tarif çubukları ve tarif ekleyen kullanıcı çizgisi",
+      bars: [{key: "new_recipes", color: TK.c[0], label: "Yeni tarif"}],
+      line: {key: "active_users", color: TK.c[1], label: "Tarif ekleyen", dots: true}});
+  });
+  dash.draw("use-growth", (el) => {
+    const g = dash.data("usage_growth");
+    if (g.status !== "ok") { TK.msg(el, g, "Tarif grafiği"); return; }
+    el.classList.remove("dash-skeleton");
+    const rows = sortedRows(g);
+    if (!rows.length) { el.textContent = "Henüz veri yok."; return; }
+    barLine(el, rows, {height: 150, aria: "Son 30 günde toplam tarif sayısı",
+      line: {key: "total_recipes", color: TK.c[0], label: "Toplam tarif", dots: true, min: Math.floor((d3.min(rows, r => +r.total_recipes) || 0) * 0.9)}});
+  });
+  dash.draw("hl-chart", (el) => {
+    const g = dash.data("jobs");
+    if (g.status !== "ok") { TK.msg(el, g, "İş grafiği"); return; }
+    el.classList.remove("dash-skeleton");
+    barLine(el, sortedRows(g), {aria: "Son 30 günde günlük başarılı ve hatalı paylaşım işleri",
+      bars: [{key: "ok", color: TK.c[0], label: "Başarılı"}, {key: "failed", color: "var(--color-bad)", label: "Hata"}]});
+  });
+  dash.draw("hl-dur", (el) => {
+    const g = dash.data("jobs");
+    if (g.status !== "ok") { TK.msg(el, g, "Süre grafiği"); return; }
+    el.classList.remove("dash-skeleton");
+    barLine(el, sortedRows(g), {height: 150, aria: "Son 30 günde paylaşım işlerinin günlük ortalama süresi (saniye)",
+      line: {key: "median_seconds", color: TK.c[1], label: "Süre (sn)", dots: true, fmt: TK.n1}});
+  });
+})();
+</script>
+
+</div><script src="/panel/web.js"></script></body></html>

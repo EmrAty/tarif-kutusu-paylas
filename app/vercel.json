@@ -1,6 +1,14 @@
 {
   "rewrites": [
     {
+      "source": "/panel",
+      "destination": "/panel/index.html"
+    },
+    {
+      "source": "/panel/",
+      "destination": "/panel/index.html"
+    },
+    {
       "source": "/privacy",
       "destination": "/privacy.html"
     },
