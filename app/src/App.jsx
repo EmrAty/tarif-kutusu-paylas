@@ -7404,7 +7404,9 @@ function FamiliesView({ isPlus, families, unverifiedFamilies = [], lockedFamilie
 // closeModal() ile aynı yoldan (çıkış animasyonu SCREEN_EXIT_MS).
 const PLUS_SHEET_IN_MS = 280;
 // Adım geçişi: eski adım kısa bir kayma ile söner, yenisi karşı yönden gelir;
-// bu sırada pencerenin yüksekliği de yumuşakça değişir.
+// Pencerenin boyu da yumuşakça değişir: yeni yükseklik hemen uygulanır, fark
+// transform ile kapatılır. Yüksekliği canlandırmak her karede yeniden dizilim
+// ve çizim ister, telefonda takılır; transform/opacity istemez.
 const PLUS_STEP_OUT_MS = 130;
 const PLUS_STEP_IN_MS = 260;
 
@@ -7506,16 +7508,17 @@ function PlusModal({ closing, onClose, backRef, isPlus, plusInfo, uid, isGuest, 
   const [step, setStep] = useState(ownPlan === "family" ? "seats" : "type");
   const [phase, setPhase] = useState(""); // "", "out-fwd", "out-back", "in-fwd", "in-back"
   const [buying, setBuying] = useState(false);
-  const stepRef = useRef(null);
   const stepTimerRef = useRef(null);
   const fromHeightRef = useRef(null);
+  const resizeRef = useRef(null); // boy farkını kapatan sarmalayıcı
+  const resizeAnimationRef = useRef(null);
   useEffect(() => () => clearTimeout(stepTimerRef.current), []);
   const goToStep = (next, direction = "fwd") => {
     if (stepTimerRef.current || buying) return; // geçiş ya da satın alma sürüyor
     setPhase(`out-${direction}`);
     stepTimerRef.current = setTimeout(() => {
       stepTimerRef.current = null;
-      fromHeightRef.current = stepRef.current?.offsetHeight ?? null;
+      fromHeightRef.current = sheetRef.current?.offsetHeight ?? null;
       setStep(next);
       setPhase(`in-${direction}`);
       if (contentRef.current) contentRef.current.scrollTop = 0;
@@ -7524,14 +7527,17 @@ function PlusModal({ closing, onClose, backRef, isPlus, plusInfo, uid, isGuest, 
     }, PLUS_STEP_OUT_MS);
   };
   useLayoutEffect(() => {
-    const el = stepRef.current;
+    const el = resizeRef.current;
     const from = fromHeightRef.current;
     fromHeightRef.current = null;
     if (!el || from == null || !el.animate || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return undefined;
-    const animation = el.animate([{ height: `${from}px` }, { height: `${el.offsetHeight}px` }], {
+    const diff = sheetRef.current.offsetHeight - from;
+    if (!diff) return undefined;
+    const animation = el.animate([{ transform: `translateY(${diff}px)` }, { transform: "translateY(0)" }], {
       duration: PLUS_STEP_IN_MS,
       easing: "cubic-bezier(0.22, 0.8, 0.24, 1)",
     });
+    resizeAnimationRef.current = animation;
     return () => animation.cancel();
   }, [step]);
   const stepBack = previousStep(step, plan);
@@ -7589,6 +7595,7 @@ function PlusModal({ closing, onClose, backRef, isPlus, plusInfo, uid, isGuest, 
     } catch (err) {
       // Yakalama desteklenmiyorsa hareket yine tutamaç üzerinde izlenir.
     }
+    resizeAnimationRef.current?.cancel();
     const now = performance.now();
     dragRef.current = {
       pointerId: e.pointerId,
@@ -7694,13 +7701,15 @@ function PlusModal({ closing, onClose, backRef, isPlus, plusInfo, uid, isGuest, 
         style={{
           position: "absolute",
           inset: 0,
-          background: "rgba(42,38,32,0.5)",
-          backdropFilter: "blur(6px)",
-          WebkitBackdropFilter: "blur(6px)",
+          // backdrop-filter yok: pencere hareket ederken her karede yeniden hesaplanıyordu.
+          background: "rgba(42,38,32,0.62)",
         }}
       />
       {/* Dış sarmalayıcı: açılış/kapanış (slide) animasyonu. İç sheet: sürükleme kaydırması. */}
       <div className={closing ? "plus-sheet-exit" : "plus-sheet-enter"} style={{ position: "relative", width: "100%", display: "flex" }}>
+      <div ref={resizeRef} style={{ position: "relative", width: "100%", display: "flex", willChange: "transform" }}>
+      {/* Pencere kısalırken kısa süre yukarıda durur; altındaki boşluğu bu zemin kapatır. */}
+      <div aria-hidden="true" style={{ position: "absolute", top: "calc(100% - 1px)", left: 0, right: 0, height: "90vh", background: COLORS.paper, zIndex: 1 }} />
       <div
         ref={sheetRef}
         tabIndex={-1}
@@ -7823,7 +7832,7 @@ function PlusModal({ closing, onClose, backRef, isPlus, plusInfo, uid, isGuest, 
         >
           {/* PlusPlans adım değişince yeniden kurulmaz (seçilen kişi sayısı ve
               yüklenen fiyatlar korunur); yalnızca sınıf değişip animasyon oynar. */}
-          <div ref={stepRef} className={phase ? `plus-step-${phase}` : undefined}>
+          <div className={phase ? `plus-step-${phase}` : undefined} style={{ willChange: "transform, opacity" }}>
           {step !== "type" && (
             <h2 id="plus-modal-title" style={{ fontFamily: SERIF, fontSize: "24px", lineHeight: 1.2, fontWeight: 700, color: COLORS.forestDark, margin: 0, padding: "26px 60px 20px", textAlign: "center" }}>
               {t(step === "seats" ? "plusModal.stepSeats" : "plusModal.stepPrice")}
@@ -7897,6 +7906,7 @@ function PlusModal({ closing, onClose, backRef, isPlus, plusInfo, uid, isGuest, 
             </a>
           </div>
         </div>
+      </div>
       </div>
       </div>
     </div>

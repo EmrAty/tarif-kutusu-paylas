@@ -33,21 +33,14 @@ export function fullPrice(product) {
   return product?.defaultOption?.fullPricePhase?.price?.formatted || product?.priceString || "";
 }
 
-// Yıllık ödemenin 12 aylık ödemeye göre kazancı: kaç ay bedavaya geldiği ve
-// tutarı ("₺299,89"). Fiyat bilinmiyorsa ya da kazanç yoksa null.
-export function yearlySaving(index, plan, seats) {
+// Yıllık ödemede 12 aylık ödemeye göre kaç ayın bedavaya geldiği (bilinmiyorsa 0).
+export function yearlyFreeMonths(index, plan, seats) {
   const key = plan === "individual" ? 1 : seats;
-  const product = (period) => productFor(index, plan, seats, period);
-  const price = (period) => (index ? product(period)?.price : LIST_PRICES_TRY[period][key] / 100);
+  const price = (period) => (index ? productFor(index, plan, seats, period)?.price : LIST_PRICES_TRY[period][key]);
   const [month, year] = [price("monthly"), price("yearly")];
-  if (!(month > 0) || !(year > 0) || year >= month * 12) return null;
-  const amount = month * 12 - year;
-  const currency = (index && product("yearly").currencyCode) || "TRY";
-  return {
-    // 149,99 × 12 − 1.499,99 tam 2 ay değil 1,999 ay eder; küçük pay bunun için.
-    months: Math.floor(amount / month + 0.01),
-    amount: new Intl.NumberFormat("tr-TR", { style: "currency", currency }).format(amount),
-  };
+  if (!(month > 0) || !(year > 0)) return 0;
+  // 149,99 × 12 − 1.499,99 tam 2 ay değil 1,999 ay eder; küçük pay bunun için.
+  return Math.max(0, Math.floor(12 - year / month + 0.01));
 }
 
 // Plan değiştirirken deneme teklifi değil, düz temel plan alınır.

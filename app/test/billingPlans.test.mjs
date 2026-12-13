@@ -1,7 +1,7 @@
 // Satın alma ekranının saf mantığı: Play ürünlerini eşleme, deneme, plan değiştirme.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { indexProducts, productFor, trialDays, listPrice, fullPrice, planChange, isCurrentPlan, purchaseErrorKind, basePlanOption, yearlySaving } from "../src/billingPlans.js";
+import { indexProducts, productFor, trialDays, listPrice, fullPrice, planChange, isCurrentPlan, purchaseErrorKind, basePlanOption, yearlyFreeMonths } from "../src/billingPlans.js";
 import { ALL_PRODUCT_IDS, LIST_PRICES_TRY, parseProductId } from "../shared/plans.js";
 import { STRINGS_FOR_TEST } from "./helpers/i18nStrings.mjs";
 
@@ -45,10 +45,10 @@ test("deneme yalnızca Play teklif ediyorsa gösterilir; fiyat denemesiz tam fiy
 });
 
 test("yıllık indirim yüzdesi iki fiyattan hesaplanır; fiyat yoksa gösterilmez", () => {
-  assert.deepEqual(yearlySaving(null, "individual", 1), { months: 2, amount: "₺299,89" });
-  for (const seats of [2, 3, 4, 5, 6]) assert.equal(yearlySaving(null, "family", seats).months, 2);
-  assert.equal(yearlySaving(index, "individual", 1).months, 2);
-  assert.equal(yearlySaving({}, "family", 6), null);
+  assert.equal(yearlyFreeMonths(null, "individual", 1), 2);
+  for (const seats of [2, 3, 4, 5, 6]) assert.equal(yearlyFreeMonths(null, "family", seats), 2);
+  assert.equal(yearlyFreeMonths(index, "individual", 1), 2);
+  assert.equal(yearlyFreeMonths({}, "family", 6), 0);
 });
 
 test("plan değiştirme: artış hemen (fark alınır), azalış ve aylık→yıllık dönem sonunda", () => {
