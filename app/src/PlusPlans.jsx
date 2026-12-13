@@ -63,7 +63,7 @@ export default function PlusPlans({ colors, step, onStep, plan, onPlan, plusInfo
   const priceOf = (key) => (canBuy ? fullPrice(productFor(products, plan, selection.seats, key)) : listPrice(plan, selection.seats, key));
   const trial = trialOf(period);
   const price = priceOf(period);
-  const saving = canBuy && !products ? 0 : yearlySaving(canBuy ? products : null, plan, selection.seats);
+  const saving = canBuy && !products ? null : yearlySaving(canBuy ? products : null, plan, selection.seats);
   const suffix = t(period === "yearly" ? "plusModal.perYear" : "plusModal.perMonth");
   const date = (ms) => new Date(ms).toLocaleDateString(language === "en" ? "en-US" : "tr-TR", { day: "numeric", month: "long", year: "numeric" });
 
@@ -411,11 +411,16 @@ export default function PlusPlans({ colors, step, onStep, plan, onPlan, plusInfo
                 style={{ width: "20px", height: "20px", boxSizing: "border-box", borderRadius: "9999px", flexShrink: 0, boxShadow: selected ? `inset 0 0 0 6px ${colors.forest}` : `inset 0 0 0 2px ${colors.line}`, background: colors.panel, transition: "box-shadow 180ms ease" }}
               />
               <span style={{ flex: 1, minWidth: 0 }}>
-                <span style={{ display: "block", fontSize: "17px", fontWeight: 700 }}>{t(`plusModal.${key}`)}</span>
-                {key === "yearly" && (saving > 0 || days > 0) && (
+                <span style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "2px 8px" }}>
+                  <span style={{ fontSize: "17px", fontWeight: 700 }}>{t(`plusModal.${key}`)}</span>
+                  {key === "monthly" && saving && (
+                    <span style={{ maxWidth: "90px", fontSize: "12px", lineHeight: 1.3, color: colors.inkSoft }}>{t("plusModal.yearlyCheaper", { amount: saving.amount })}</span>
+                  )}
+                </span>
+                {key === "yearly" && (saving?.months > 0 || days > 0) && (
                   <span style={{ display: "flex", flexWrap: "wrap", gap: "6px", marginTop: "6px" }}>
                     {days > 0 && <span style={badge}>{t("plusModal.trialBadge", { days })}</span>}
-                    {saving > 0 && <span style={{ ...badge, background: "transparent", border: `1px solid ${colors.mustard}` }}>{t("plusModal.saving", { percent: saving })}</span>}
+                    {saving?.months > 0 && <span style={{ ...badge, background: "transparent", border: `1px solid ${colors.mustard}` }}>{t("plusModal.freeMonths", { count: saving.months })}</span>}
                   </span>
                 )}
               </span>

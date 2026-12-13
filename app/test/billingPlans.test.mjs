@@ -45,9 +45,10 @@ test("deneme yalnızca Play teklif ediyorsa gösterilir; fiyat denemesiz tam fiy
 });
 
 test("yıllık indirim yüzdesi iki fiyattan hesaplanır; fiyat yoksa gösterilmez", () => {
-  assert.equal(yearlySaving(index, "individual", 1), 17);
-  assert.equal(yearlySaving(null, "family", 6), 17);
-  assert.equal(yearlySaving({}, "family", 6), 0);
+  assert.deepEqual(yearlySaving(null, "individual", 1), { months: 2, amount: "₺299,89" });
+  for (const seats of [2, 3, 4, 5, 6]) assert.equal(yearlySaving(null, "family", seats).months, 2);
+  assert.equal(yearlySaving(index, "individual", 1).months, 2);
+  assert.equal(yearlySaving({}, "family", 6), null);
 });
 
 test("plan değiştirme: artış hemen (fark alınır), azalış ve aylık→yıllık dönem sonunda", () => {

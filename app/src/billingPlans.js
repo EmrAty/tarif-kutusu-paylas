@@ -33,13 +33,21 @@ export function fullPrice(product) {
   return product?.defaultOption?.fullPricePhase?.price?.formatted || product?.priceString || "";
 }
 
-// Yıllık ödemenin aylığa göre yüzde kaç ucuz olduğu (bilinmiyorsa 0).
+// Yıllık ödemenin 12 aylık ödemeye göre kazancı: kaç ay bedavaya geldiği ve
+// tutarı ("₺299,89"). Fiyat bilinmiyorsa ya da kazanç yoksa null.
 export function yearlySaving(index, plan, seats) {
   const key = plan === "individual" ? 1 : seats;
-  const price = (period) => (index ? productFor(index, plan, seats, period)?.price : LIST_PRICES_TRY[period][key]);
+  const product = (period) => productFor(index, plan, seats, period);
+  const price = (period) => (index ? product(period)?.price : LIST_PRICES_TRY[period][key] / 100);
   const [month, year] = [price("monthly"), price("yearly")];
-  if (!(month > 0) || !(year > 0)) return 0;
-  return Math.max(0, Math.round((1 - year / (month * 12)) * 100));
+  if (!(month > 0) || !(year > 0) || year >= month * 12) return null;
+  const amount = month * 12 - year;
+  const currency = (index && product("yearly").currencyCode) || "TRY";
+  return {
+    // 149,99 × 12 − 1.499,99 tam 2 ay değil 1,999 ay eder; küçük pay bunun için.
+    months: Math.floor(amount / month + 0.01),
+    amount: new Intl.NumberFormat("tr-TR", { style: "currency", currency }).format(amount),
+  };
 }
 
 // Plan değiştirirken deneme teklifi değil, düz temel plan alınır.
