@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { redisCommand } from "./redis.js";
+import { isSubscriptionActive, parseRecord, plusTestMode } from "./subscription.js";
 
 // GET /api/profile?admin=stats — yönetim paneli için toplu, kişisel veri içermeyen sayılar.
 // Ayrı bir dosya/uç değil: Vercel Hobby planı en fazla 12 sunucu fonksiyonuna izin
@@ -136,7 +137,7 @@ export async function collectStats({ now = Date.now() } = {}) {
   truncated ||= userScan.truncated;
   const users = new Map(); // uid -> { profile?, recipes?, merged? }
   for (const key of userScan.keys) {
-    const m = /^user:([^:]+):(profile|recipes|mergedInto)$/.exec(key);
+    const m = /^user:([^:]+):(profile|recipes|mergedInto|subscription)$/.exec(key);
     if (!m) continue;
     const entry = users.get(m[1]) || {};
     entry[m[2]] = key;
@@ -148,7 +149,15 @@ export async function collectStats({ now = Date.now() } = {}) {
 
   const profileKeys = uids.filter((u) => users.get(u).profile).map((u) => users.get(u).profile);
   const profiles = (await mget(profileKeys)).map((raw) => parseJSON(raw, null));
-  const plusUsers = profiles.filter((p) => p && p.isPlus === true).length;
+  // Ödeyenler (kendi etkin aboneliği olanlar); aile planından yararlanan üyeler
+  // ayrıca sayılmaz. Test modunda eski test bayrağı da sayılır.
+  const paying = new Set();
+  const subUids = [...users.keys()].filter((u) => users.get(u).subscription);
+  (await mget(subUids.map((u) => users.get(u).subscription))).forEach((raw, i) => {
+    if (isSubscriptionActive(parseRecord(raw))) paying.add(subUids[i]);
+  });
+  if (plusTestMode()) uids.filter((u) => users.get(u).profile).forEach((u, i) => profiles[i]?.isPlus === true && paying.add(u));
+  const plusUsers = paying.size;
 
   const recipeOwners = uids.filter((u) => users.get(u).recipes);
   const recipeLists = (await mget(recipeOwners.map((u) => users.get(u).recipes))).map((raw) => parseJSON(raw, []));

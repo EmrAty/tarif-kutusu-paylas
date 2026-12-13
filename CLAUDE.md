@@ -60,7 +60,7 @@ Kullanıcı TikTok/Instagram/YouTube yemek videosunun linkini/açıklamasını v
 - `app/shared/limits.js`: `FREE_RECIPE_LIMIT = 15`, hata kodu `free_recipe_limit`. Sunucu `api/data.js` ve `api/recipe-jobs.js`'te uygular (Claude'dan önce). Aile listelerine limit yok.
 - Limit üstü tarifler silinmez, **kilitli** görünür (en eski 15 açık; `recipeLocks.js`, türetilmiş durum, Redis'e yazılmaz). Plus'ta kilit yok. Plus durumu bilinmiyorsa kilit uygulanmaz.
 - Plus: sınırsız kişisel tarif, en fazla 2 aile. Plus kapatılınca kullanıcı tüm ailelerden çıkar (aile/diğer üyelerin verisi silinmez).
-- **Gerçek ödeme yok.** `PlusModal`'ın CTA'sı geçici test anahtarı (`onToggleTest` → `/api/profile` `isPlus`); fiyatlar `PLUS_PRICE_PLACEHOLDER`. RevenueCat/Play Billing/StoreKit bağlanınca test CTA'sı kaldırılacak. "Satın alımları geri yükle"/"Kodun var mı?" işlevsiz.
+- **Abonelik (dal `feature/plus-subscription`, yayında değil):** RevenueCat + Google Play; bireysel ve 2–6 kişilik aile planı. Plus'ı yalnızca sunucu açar, `getProfile().isPlus` hesaplanan değerdir (kendi aboneliği ya da ailesinin planı). Kurallar, env'ler ve yayın adımları: **`PLUS_NOTES.md`**. Eski bedava test anahtarı yalnızca `PLUS_TEST_MODE=1` ile, production'da asla.
 
 **Hesap ve aile**
 - Misafir = Firebase anonim hesap (kalıcı uid); Hesabım'dan Google'a bağlanınca uid korunur. Google hesabı başka uid'de zaten varsa o hesaba geçilir (misafir verisi taşıma: Grup 5 notları).

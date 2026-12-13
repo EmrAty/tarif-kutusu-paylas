@@ -27,6 +27,8 @@ import {
 } from "./_lib/families.js";
 import { generateInviteCode, normalizeInviteCode, assertJoinAllowed, recordJoinFailure } from "./_lib/inviteCodes.js";
 import { clientIp } from "./_lib/aiGuard.js";
+import { redisSetNX } from "./_lib/redis.js";
+import { activeFamilyPlans, isSubscriptionActive, planFamilyState, readFamilyStates, readSubscription, setPlanFamily } from "./_lib/subscription.js";
 
 // Aile uç noktası.
 //   GET                         aile özetleri (+ görünen ad senkronu)
@@ -37,6 +39,10 @@ import { clientIp } from "./_lib/aiGuard.js";
 //   POST action=remove          yalnızca sahip — üyeyi çıkarır, kodu yeniler (Grup 4)
 //   POST action=transfer        yalnızca sahip — sahipliği devreder (Grup 4)
 //   POST action=rotateCode      yalnızca sahip — yeni davet kodu (Grup 4)
+//   POST action=setupPlan       aile planı olan — planı ailesine bağlar, ailesi
+//                               yoksa kurar
+// Aile planı (bkz. _lib/subscription.js): reis öder; plana bağlı aileye kişi
+// sınırı dolana kadar Plus'sız da katılınır, katılanın Plus'ı açılır.
 // Plus kapalıyken aile KİLİTLİ (Grup 4 ürün kararı): üyelik ve sahiplik
 // korunur; kullanıcı ailesini ve üyelerini görür, yalnızca ayrılabilir (sahipse
 // güvenli devirle). Diğer her işlem (oluşturma, katılma, silme, çıkarma, devir,
@@ -121,6 +127,11 @@ function targetMember(body, uid, members) {
 // joinedAt} taşır. E-posta diğer üyelere hiç gönderilmez (eskiden her üyenin
 // e-postası tüm aileye dönüyordu); adı olmayan üye istemcide "İsimsiz üye"
 // olarak görünür. uid, sahip işlemlerinin (çıkar / devret) hedefi için gerekli.
+// Aileye bağlı aile planı: kişi sınırı ve kapsam dışında kalanlar (plan küçüldüyse).
+async function familyPlan(id, meta, members) {
+  return (await activeFamilyPlans([{ id, meta, members }])).get(id) || null;
+}
+
 async function loadFamilySummary(id, uid, { repairOwner = true, isPlus = true } = {}) {
   let [meta, members] = await Promise.all([redisGetJSON(familyMetaKey(id), null), redisGetJSON(membersKey(id), {})]);
   if (!meta) return null;
@@ -134,6 +145,7 @@ async function loadFamilySummary(id, uid, { repairOwner = true, isPlus = true } 
     const owner = await ensureOwner(id).catch(() => null);
     if (owner) meta = { ...meta, ownerUid: owner };
   }
+  const plan = await familyPlan(id, meta, members);
   const list = Object.entries(members)
     .map(([memberUid, info]) => ({
       uid: memberUid,
@@ -141,6 +153,7 @@ async function loadFamilySummary(id, uid, { repairOwner = true, isPlus = true } 
       isOwner: memberUid === meta.ownerUid,
       isAnonymous: !!info?.isAnonymous,
       joinedAt: Number.isFinite(info?.joinedAt) ? info.joinedAt : null,
+      ...(plan && !plan.covered.includes(memberUid) ? { overSeats: true } : {}),
     }))
     .sort((a, b) => (a.joinedAt ?? Infinity) - (b.joinedAt ?? Infinity) || a.uid.localeCompare(b.uid));
   return {
@@ -151,6 +164,7 @@ async function loadFamilySummary(id, uid, { repairOwner = true, isPlus = true } 
     isOwner: meta.ownerUid === uid,
     membership: isPlus ? "verified" : "locked",
     ...(isPlus ? {} : { locked: true }),
+    ...(plan ? { plan: { seats: plan.seats, mine: plan.payerUid === uid } } : {}),
     members: list,
   };
 }
@@ -232,11 +246,12 @@ async function handle(req, res, user) {
 
   // Plus kapalıyken yalnızca ayrılmak serbest (aksi halde ailede takılı
   // kalırdı). Yarıda kalmış silmeyi tamamlamak "delete" içinde ayrıca ele alınır.
-  if (!profile.isPlus && (action === "create" || action === "join")) {
+  // Katılma ayrıca ele alınır: aile planı olan aileye Plus'sız da katılınır.
+  if (!profile.isPlus && action === "create") {
     res.status(403).json({ error: "Aile özelliği Plus üyelere özeldir." });
     return;
   }
-  if (!profile.isPlus && action !== "leave" && action !== "delete") {
+  if (!profile.isPlus && !["leave", "delete", "join", "setupPlan"].includes(action)) {
     throw familyLockedError("Aileyi yönetmek için Plus gerekir. Plus'ı açınca yönetim yetkin geri gelir.");
   }
 
@@ -246,26 +261,16 @@ async function handle(req, res, user) {
     joinedAt: Date.now(),
   });
 
-  // Profile aile ekler (atomik). Plus ve sınır, güncel profil üzerinde
-  // yeniden kontrol edilir (arada başka bir katılma olmuş olabilir).
+  // Profile aile ekler (atomik). Sınır, güncel profil üzerinde yeniden kontrol
+  // edilir (arada başka bir katılma olmuş olabilir). Plus'ı çağıran doğrular.
   const addFamilyToProfile = (id) =>
     updateProfile(user.uid, (p) => {
       if (p.families.includes(id)) return undefined;
-      if (!p.isPlus) throw httpError(403, "Aile özelliği Plus üyelere özeldir.");
       if (p.families.length >= MAX_FAMILIES) throw httpError(403, `En fazla ${MAX_FAMILIES} aileye üye olabilirsin.`);
       return { ...p, families: [...p.families, id] };
     });
 
-  if (action === "create") {
-    const name = cleanName(body.name, FAMILY_NAME_MAX);
-    if (!name) {
-      res.status(400).json({ error: "Aileye bir isim vermen lazım." });
-      return;
-    }
-    if (profile.families.length >= MAX_FAMILIES) {
-      res.status(403).json({ error: `En fazla ${MAX_FAMILIES} aileye üye olabilirsin.` });
-      return;
-    }
+  const createFamily = async (name) => {
     const id = familyId();
     // Kod önce ayrılır; aile kaydı (meta) yazılmadan ve kodla eşleşmeden
     // kimse katılamaz.
@@ -282,7 +287,63 @@ async function handle(req, res, user) {
       await redisCommand(["DEL", inviteKey(code), ...membersKeysWithAux(id), ...metaAuxKeys(id), familyMetaKey(id)]).catch(() => {});
       throw e;
     }
+    return id;
+  };
+
+  // Etkin ama hiçbir aileye bağlı olmayan aile planı var mı?
+  const hasUnattachedPlan = async () => {
+    const record = await readSubscription(user.uid);
+    if (record?.plan !== "family" || !isSubscriptionActive(record)) return false;
+    return (await planFamilyState(user.uid)).familyId === null;
+  };
+
+  if (action === "create") {
+    const name = cleanName(body.name, FAMILY_NAME_MAX);
+    if (!name) {
+      res.status(400).json({ error: "Aileye bir isim vermen lazım." });
+      return;
+    }
+    if (profile.families.length >= MAX_FAMILIES) {
+      res.status(403).json({ error: `En fazla ${MAX_FAMILIES} aileye üye olabilirsin.` });
+      return;
+    }
+    const attach = await hasUnattachedPlan();
+    const id = await createFamily(name);
+    if (attach) await setPlanFamily(user.uid, id);
     res.status(200).json(await loadFamilySummary(id, user.uid));
+    return;
+  }
+
+  // Aile planı alındıktan sonra: plan zaten bağlıysa olduğu gibi kalır; reisi
+  // olduğu tek aile varsa o bağlanır, hiç yoksa yeni aile kurulur. İki ailenin de
+  // reisiyse kullanıcı seçer (familyId). Tekrar çağırmak zararsızdır.
+  if (action === "setupPlan") {
+    const record = await readSubscription(user.uid);
+    if (record?.plan !== "family" || !isSubscriptionActive(record)) throw httpError(403, "Etkin bir aile planın yok.", "no_family_plan");
+    // Üst üste gelen iki istek iki aile kurmasın.
+    const lock = `lock:setup-plan:${user.uid}`;
+    if (!(await redisSetNX(lock, "1", 20))) throw httpError(409, "Ailen hazırlanıyor. Birkaç saniye sonra tekrar dene.", "setup_in_progress");
+    try {
+      const familyIds = await pruneDeletedFamilies(user.uid, (await getProfile(user.uid)).families);
+      const owned = (await readFamilyStates(familyIds))
+        .filter((s) => s.meta && !isFamilyDeleting(s.meta) && s.meta.ownerUid === user.uid && s.members[user.uid])
+        .map((s) => s.id);
+      let id = body.familyId ?? null;
+      if (id !== null && !owned.includes(id)) throw httpError(403, "Aile planı yalnızca reisi olduğun bir aileye bağlanabilir.", "not_owner");
+      if (id === null) id = (await planFamilyState(user.uid)).familyId;
+      if (id === null && owned.length > 1) throw httpError(409, "Aile planın için ailelerinden birini seç.", "choose_family");
+      if (id === null && owned.length === 1) id = owned[0];
+      if (id === null) {
+        if (familyIds.length >= MAX_FAMILIES) {
+          throw httpError(409, `Zaten ${MAX_FAMILIES} ailedesin. Aile planını kullanmak için birinden ayrılıp kendi aileni kur.`, "family_limit");
+        }
+        id = await createFamily(cleanName(body.name, FAMILY_NAME_MAX) || "Ailem");
+      }
+      await setPlanFamily(user.uid, id);
+      res.status(200).json(await loadFamilySummary(id, user.uid));
+    } finally {
+      await redisDel(lock).catch(() => {});
+    }
     return;
   }
 
@@ -316,10 +377,20 @@ async function handle(req, res, user) {
       res.status(403).json({ error: `En fazla ${MAX_FAMILIES} aileye üye olabilirsin.` });
       return;
     }
+    // Plana bağlı ailede kişi sınırı geçerli ve Plus'ı reis öder; plansız aileye
+    // katılan kendi Plus'ını ister.
+    const plan = await familyPlan(id, meta, members || {});
+    if (!plan && !profile.isPlus) throw httpError(403, "Aile özelliği Plus üyelere özeldir.", "plus_required");
+    const familyFull = () => httpError(409, `Bu aile dolu (${plan.seats} kişi). Aile reisi plandaki kişi sayısını artırabilir.`, "family_full");
     // Önce üye listesi, sonra profil. Geçerli davet kodu üyeliğin kanıtıdır;
     // kaydın bir yarısı eksikse (eski yarış ya da yarıda kalmış işlem) aynı
     // kodla yeniden katılmak onu onarır. Var olan katılma tarihi korunur.
-    const added = await updateMembers(id, (m) => (m[user.uid] ? undefined : { ...m, [user.uid]: memberRecord() }));
+    const added = await updateMembers(id, (m) => {
+      if (m[user.uid]) return undefined;
+      // Sınır yazımla aynı atomik adımda: aynı anda iki kişi son yeri alamaz.
+      if (plan && Object.keys(m).length >= plan.seats) throw familyFull();
+      return { ...m, [user.uid]: memberRecord() };
+    });
     let profileAdded;
     try {
       profileAdded = await addFamilyToProfile(id);
@@ -362,6 +433,10 @@ async function handle(req, res, user) {
       const updated = await getProfile(user.uid);
       res.status(200).json({ ok: true, families: updated.families, familyDeleted: result === "deleted" });
       return;
+    }
+    // Reis ayrılırsa ödediği plan bu aileden kopar ve üyelerin Plus'ı kapanır.
+    if (activeOwner && body.confirmPlanDetach !== true && (await familyPlan(id, meta, members))) {
+      throw httpError(409, "Aile planın bu aileye bağlı. Ayrılırsan diğer üyelerin Plus'ı kapanır; aboneliğin ayrıca iptal edilmez.", "plan_owner_leave");
     }
     let preferred = null;
     if (activeOwner && body.newOwnerUid != null) preferred = targetMember({ memberUid: body.newOwnerUid }, user.uid, members);
@@ -425,8 +500,11 @@ async function handle(req, res, user) {
 
   if (action === "transfer") {
     const id = body.familyId;
-    const { members } = await requireOwner(user.uid, id, profile);
+    const { meta, members } = await requireOwner(user.uid, id, profile);
     const target = targetMember(body, user.uid, members);
+    if (await familyPlan(id, meta, members)) {
+      throw httpError(409, "Aile planını sen ödediğin için sahipliği devredemezsin. Önce aile planını iptal et; süresi bitince devredebilirsin.", "plan_owner");
+    }
     await updateMeta(id, (m) => {
       if (!m || isFamilyDeleting(m)) throw httpError(404, "Aile bulunamadı.");
       if (m.ownerUid !== user.uid) throw httpError(403, "Bu işlemi yalnızca aile sahibi yapabilir.", "not_owner");

@@ -4,6 +4,7 @@ import { removeMemberFromFamily, deleteFamilyCompletely, isFamilyDeleting, handO
 import { fcmTokensKey, pushTargetsKey, releasePushOwnership } from "./fcm.js";
 import { bucketAuxKeys } from "./versionedBucket.js";
 import { getServiceAccountToken } from "./googleAuth.js";
+import { closeBilling } from "./subscription.js";
 import { deleteMergedGuestsOf, deleteOwnMergeState } from "./guestMerge.js";
 
 // Hesap silme (DELETE /api/account). Sıra bilerek böyle:
@@ -136,6 +137,7 @@ export async function deleteAccount(uid, { keepGuestMergeState = false } = {}) {
   if (typeof uid !== "string" || !UID_RE.test(uid)) throw new Error("Geçersiz kullanıcı kimliği.");
 
   await redisSet(deletedMarkerKey(uid), String(Date.now()), DELETED_MARKER_TTL);
+  await closeBilling(uid);
 
   // Grup 5 (B2): bu hesaba taşınan (ya da taşınması süren) misafir hesapların
   // kalıntıları ve taşıma kayıtları da silinir; misafirin kendi açık bileti de.

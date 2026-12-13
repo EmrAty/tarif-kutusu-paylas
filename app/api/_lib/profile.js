@@ -1,5 +1,6 @@
 import { redisGet } from "./redis.js";
 import { mutateBucket } from "./versionedBucket.js";
+import { subscriptionKey, parseRecord, isSubscriptionActive, coveringFamily, planFamilyState, plusTestMode, refreshIfStale } from "./subscription.js";
 import { FREE_RECIPE_LIMIT, FREE_LIMIT_ERROR_CODE } from "../../shared/limits.js";
 
 const MAX_FAMILIES = 2;
@@ -15,8 +16,39 @@ export function profileKey(uid) {
 // varsayılana tamamlanır (metin olmayan aile kimlikleri yok sayılır). JSON hiç
 // çözülemiyorsa varsayılan DÖNMEZ, 502 fırlatılır (Free sanılıp aileleri
 // kaybolmasın; yazma yolu parseProfile ile zaten aynı kuralı izliyor).
+//
+// `isPlus` burada HESAPLANMIŞ değerdir: kendi aboneliği ya da ailesinin planı
+// (bkz. _lib/subscription.js). Profil kaydında saklanan `isPlus` yalnızca test
+// ortamının bayrağıdır; test modu kapalıyken yok sayılır.
 export async function getProfile(uid) {
-  return normalizeProfile(await redisGet(profileKey(uid)));
+  const [raw, sub] = await Promise.all([redisGet(profileKey(uid)), redisGet(subscriptionKey(uid))]);
+  const profile = normalizeProfile(raw);
+  const own = isSubscriptionActive(parseRecord(sub)) || (profile.isPlus && plusTestMode());
+  return { ...profile, isPlus: own || (await coveringFamily(uid, profile.families)) !== null };
+}
+
+// İstemcinin Plus ekranı için ayrıntı: Plus nereden geliyor, hangi plan, ne zaman bitiyor.
+export async function getPlusDetails(uid) {
+  const [raw, sub] = await Promise.all([redisGet(profileKey(uid)), redisGet(subscriptionKey(uid))]);
+  const profile = normalizeProfile(raw);
+  const record = await refreshIfStale(uid, parseRecord(sub));
+  const testMode = plusTestMode();
+  let plus = { source: null };
+  if (isSubscriptionActive(record)) {
+    const { plan, seats, period, productId, expiresAt, willRenew, billingIssue, trial, store } = record;
+    plus = { source: "own", plan, seats, period, productId, expiresAt, willRenew, billingIssue, trial, store };
+    if (plan === "family") {
+      const { familyId, everSet } = await planFamilyState(uid);
+      plus = { ...plus, familyId, needsFamily: !familyId, firstSetup: !everSet };
+    } else if (await coveringFamily(uid, profile.families)) {
+      plus.alsoCovered = true; // aile zaten ödüyor: kendi aboneliğini iptal etmesi hatırlatılır
+    }
+  } else {
+    const cover = await coveringFamily(uid, profile.families);
+    if (cover) plus = { source: "family", familyId: cover.familyId, seats: cover.seats };
+    else if (profile.isPlus && testMode) plus = { source: "test" };
+  }
+  return { isPlus: plus.source !== null, families: profile.families, plus: { ...plus, ...(testMode ? { testMode: true } : {}) } };
 }
 
 export function normalizeProfile(raw) {

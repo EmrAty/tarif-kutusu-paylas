@@ -9,12 +9,18 @@
         android:supportsRtl="true"
         android:theme="@style/AppTheme">
 
+        <!--
+            singleTop (singleTask DEĞİL): Google Play ödeme sırasında kullanıcıyı
+            banka uygulamasına gönderebiliyor; singleTask dönüşte satın almayı
+            iptal ettiriyor (RevenueCat şartı). Tek örnek kalması için
+            ShareActivity CLEAR_TOP | SINGLE_TOP ile açar.
+        -->
         <activity
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density"
             android:name=".MainActivity"
             android:label="@string/title_activity_main"
             android:theme="@style/AppTheme.NoActionBarLaunch"
-            android:launchMode="singleTask"
+            android:launchMode="singleTop"
             android:windowSoftInputMode="adjustResize"
             android:exported="true">
 

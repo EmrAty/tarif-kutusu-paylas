@@ -15,7 +15,7 @@
   <header>
     <p class="brand">Tarif Kutusu · Recipe Box</p>
     <h1>Tarif Kutusu Privacy Policy</h1>
-    <p class="meta">Developer: TK Studio · Last updated: October 31, 2026</p>
+    <p class="meta">Developer: TK Studio · Last updated: December 13, 2026</p>
     <p class="lang"><a href="#en">English</a><a href="#tr">Türkçe</a></p>
   </header>
 
@@ -30,6 +30,7 @@
     <li><strong>Google sign-in:</strong> the email address, name and Firebase user ID that Google shares with Firebase Authentication.</li>
     <li><strong>Guest (anonymous) account:</strong> only a Firebase user ID. A guest account can later be linked to an email or Google account.</li>
     <li><strong>Profile:</strong> your Plus status and the list of families you belong to.</li>
+    <li><strong>Subscription:</strong> if you buy Plus, the plan, number of people, billing period, start and end dates, renewal status and the family the plan covers. Google Play handles your payment; we never receive your card details.</li>
     <li><strong>Display name:</strong> a name you may enter in Settings. It is stored on your device, shown on recipes you add, and shared with members of your families.</li>
   </ul>
 
@@ -40,7 +41,7 @@
   <p>Your personal recipe list, shopping list and pantry ("what I have") items are stored on our servers so they are available on all your devices.</p>
 
   <h3>Family Data</h3>
-  <p>If you create or join a family (a Plus feature), we store the family name, invite code, owner, and the member list with each member's user ID, display name and email address. Members of a family can see each other's names and email addresses, and the family's shared recipes, shopping list and pantry.</p>
+  <p>If you create or join a family (a Plus feature; members of a family plan get Plus through its owner), we store the family name, invite code, owner, and the member list with each member's user ID, display name and email address. Members of a family can see each other's names and email addresses, and the family's shared recipes, shopping list and pantry.</p>
 
   <h3>Social Media Links and Captions</h3>
   <p>When you share or paste a link (for example from TikTok, Instagram or YouTube), our server uses the link to fetch the public video description or caption. For some TikTok videos without enough text, our server may download the public video's audio to transcribe it. Downloaded media is processed in memory to create the recipe and is not stored. The link is saved with the resulting recipe as its source.</p>
@@ -62,6 +63,7 @@
     <li><strong>Google Firebase:</strong> Authentication and Cloud Messaging (push notifications).</li>
     <li><strong>Vercel:</strong> hosts the website and the app's server functions. Like most hosts, it processes technical request data such as IP address and request logs.</li>
     <li><strong>Upstash (Redis):</strong> our database for profiles, recipes, lists, families, device tokens and recipe job records.</li>
+    <li><strong>Google Play</strong> and <strong>RevenueCat:</strong> Google Play takes payments for Plus. RevenueCat manages subscription status for us; it receives your Tarif Kutusu user ID, purchase records and basic device information, but not your name, email address or recipes.</li>
     <li><strong>Anthropic</strong> and <strong>OpenAI:</strong> AI processing as described above.</li>
     <li><strong>TikTok, Instagram and YouTube:</strong> our server requests their public pages or public embed information for links you share.</li>
   </ul>
@@ -91,7 +93,7 @@
     <li>Account data, recipes, lists, family data and device tokens are kept until you delete them or your account is deleted.</li>
     <li>Records of background recipe jobs (source link, category, status) expire automatically after 7 days. Duplicate-request records expire within 24 hours.</li>
     <li>Recipe translations are cached for up to 180 days. They are stored by recipe content, not by user account.</li>
-    <li>When an account is deleted, we keep a technical record containing only its user ID and the time of deletion for 24 hours. This stops sessions still open on other devices from writing data back.</li>
+    <li>When an account is deleted, we keep a technical record containing only its user ID and the time of deletion for 24 hours. This stops sessions still open on other devices from writing data back. If you had a subscription, a record containing only your user ID is kept for up to 400 days so that late payment notifications don't recreate your data.</li>
     <li>Our hosting and infrastructure providers may keep technical logs and backups under their own retention policies, which we do not control.</li>
   </ul>
 
@@ -104,6 +106,7 @@
     <li>your family memberships (see below).</li>
   </ul>
   <p>We also remove you from every family you belong to. If you were the only member of a family, that family and its shared recipes, shopping list and pantry are deleted. If other members remain, the family and its shared lists stay with them, including recipes you added, and your name may still appear on those recipes as the person who added them. If you created such a family, its ownership passes to the longest-standing remaining member.</p>
+  <p><strong>Deleting your account does not cancel a Plus subscription.</strong> Cancel it in Google Play first. Google keeps its own purchase records.</p>
   <p>Deleted data cannot be recovered. Copies may remain for a time in our service providers' backups or technical logs, which those providers manage under their own retention policies, or where we are required by law to keep certain records.</p>
 
   <h2>Security</h2>
@@ -121,7 +124,7 @@
 
 <section id="tr" lang="tr" class="section-lang">
   <h1>Tarif Kutusu Gizlilik Politikası</h1>
-  <p class="meta">Geliştirici: TK Studio · Son güncelleme: 31 Ekim 2026</p>
+  <p class="meta">Geliştirici: TK Studio · Son güncelleme: 13 Aralık 2026</p>
   <p class="lang"><a href="#en">English</a><a href="#tr">Türkçe</a></p>
 
   <p>Bu politika, Tarif Kutusu uygulamasının ("Recipe Box" adıyla da görünür) ve tarifkutusu.app web sitesinin hangi bilgileri topladığını, bunları neden kullandığını, bizim adımıza kimlerin işlediğini ve bu bilgileri nasıl silebileceğini açıklar.</p>
@@ -135,6 +138,7 @@
     <li><strong>Google ile giriş:</strong> Google'ın Firebase Authentication ile paylaştığı e-posta adresi, ad ve Firebase kullanıcı kimliği.</li>
     <li><strong>Misafir (anonim) hesap:</strong> yalnızca bir Firebase kullanıcı kimliği. Misafir hesap daha sonra bir e-posta veya Google hesabına bağlanabilir.</li>
     <li><strong>Profil:</strong> Plus durumun ve üyesi olduğun ailelerin listesi.</li>
+    <li><strong>Abonelik:</strong> Plus satın alırsan planın, kişi sayısı, ödeme dönemi, başlangıç ve bitiş tarihleri, yenilenme durumu ve planın geçerli olduğu aile. Ödemeni Google Play alır; kart bilgilerin bize hiçbir zaman ulaşmaz.</li>
     <li><strong>Görünen isim:</strong> Ayarlar'da girebileceğin isim. Cihazında saklanır, eklediğin tariflerde gösterilir ve ailelerindeki üyelerle paylaşılır.</li>
   </ul>
 
@@ -145,7 +149,7 @@
   <p>Kişisel tarif listen, alışveriş listen ve kiler ("elimde bunlar var") öğelerin tüm cihazlarında erişebilmen için sunucularımızda saklanır.</p>
 
   <h3>Aile Verileri</h3>
-  <p>Bir aile oluşturur veya bir aileye katılırsan (Plus özelliği) aile adını, davet kodunu, aile sahibini ve üye listesini (her üyenin kullanıcı kimliği, görünen ismi ve e-posta adresi) saklarız. Aile üyeleri birbirlerinin isim ve e-posta adresini, ailenin ortak tariflerini, alışveriş listesini ve kilerini görebilir.</p>
+  <p>Bir aile oluşturur veya bir aileye katılırsan (Plus özelliği; aile planında üyelerin Plus'ını aile reisi öder) aile adını, davet kodunu, aile sahibini ve üye listesini (her üyenin kullanıcı kimliği, görünen ismi ve e-posta adresi) saklarız. Aile üyeleri birbirlerinin isim ve e-posta adresini, ailenin ortak tariflerini, alışveriş listesini ve kilerini görebilir.</p>
 
   <h3>Sosyal Medya Linkleri ve Açıklamalar</h3>
   <p>Bir link paylaştığında veya yapıştırdığında (ör. TikTok, Instagram, YouTube), sunucumuz bu linki kullanarak videonun herkese açık açıklamasını alır. Yeterli yazı içermeyen bazı TikTok videolarında sunucumuz, sesi yazıya dökmek için herkese açık videonun sesini indirebilir. İndirilen medya tarifi oluşturmak için bellekte işlenir ve saklanmaz. Link, oluşan tarifle birlikte kaynak olarak kaydedilir.</p>
@@ -167,6 +171,7 @@
     <li><strong>Google Firebase:</strong> kimlik doğrulama (Authentication) ve anlık bildirimler (Cloud Messaging).</li>
     <li><strong>Vercel:</strong> web sitesini ve uygulamanın sunucu fonksiyonlarını barındırır. Çoğu barındırma hizmeti gibi IP adresi ve istek kayıtları gibi teknik verileri işler.</li>
     <li><strong>Upstash (Redis):</strong> profil, tarif, liste, aile, cihaz token'ı ve tarif işi kayıtlarının tutulduğu veritabanımız.</li>
+    <li><strong>Google Play</strong> ve <strong>RevenueCat:</strong> Plus ödemelerini Google Play alır. RevenueCat abonelik durumunu bizim adımıza yönetir; Tarif Kutusu kullanıcı kimliğini, satın alma kayıtlarını ve temel cihaz bilgilerini alır; adını, e-posta adresini ve tariflerini almaz.</li>
     <li><strong>Anthropic</strong> ve <strong>OpenAI:</strong> yukarıda açıklanan yapay zekâ işlemleri.</li>
     <li><strong>TikTok, Instagram ve YouTube:</strong> paylaştığın linkler için sunucumuz bu platformların herkese açık sayfalarını veya yerleştirme bilgilerini ister.</li>
   </ul>
@@ -196,7 +201,7 @@
     <li>Hesap verileri, tarifler, listeler, aile verileri ve cihaz token'ları sen silene ya da hesabın silinene kadar saklanır.</li>
     <li>Arka plan tarif işi kayıtları (kaynak link, kategori, durum) 7 gün sonra kendiliğinden silinir. Tekrar eden istek kayıtları 24 saat içinde silinir.</li>
     <li>Tarif çevirileri en fazla 180 gün önbellekte tutulur. Kullanıcı hesabına göre değil, tarif içeriğine göre saklanır.</li>
-    <li>Bir hesap silindiğinde, yalnızca kullanıcı kimliğini ve silinme zamanını içeren teknik bir kaydı 24 saat tutarız. Bu kayıt, başka cihazlarda açık kalan oturumların verileri yeniden yazmasını engeller.</li>
+    <li>Bir hesap silindiğinde, yalnızca kullanıcı kimliğini ve silinme zamanını içeren teknik bir kaydı 24 saat tutarız. Bu kayıt, başka cihazlarda açık kalan oturumların verileri yeniden yazmasını engeller. Aboneliğin olduysa, geç gelen ödeme bildirimleri verini yeniden oluşturmasın diye yalnızca kullanıcı kimliğini içeren bir kaydı en fazla 400 gün tutarız.</li>
     <li>Barındırma ve altyapı sağlayıcılarımız teknik kayıtları ve yedekleri, bizim kontrolümüzde olmayan kendi saklama politikalarına göre tutabilir.</li>
   </ul>
 
@@ -209,6 +214,7 @@
     <li>aile üyeliklerin (aşağıya bak).</li>
   </ul>
   <p>Ayrıca üyesi olduğun tüm ailelerden çıkarılırsın. Bir ailenin tek üyesiysen o aile ve ortak tarifleri, alışveriş listesi ve kileri silinir. Ailede başka üyeler kalıyorsa aile ve ortak listeleri (eklediğin tarifler dahil) onlarda kalır; adın bu tariflerde ekleyen kişi olarak görünmeye devam edebilir. Böyle bir aileyi sen kurduysan aile sahipliği en eski üyeye geçer.</p>
+  <p><strong>Hesabını silmek Plus aboneliğini iptal etmez.</strong> Önce Google Play'den iptal et. Google kendi satın alma kayıtlarını saklar.</p>
   <p>Silinen veriler geri getirilemez. Hizmet sağlayıcılarımızın kendi saklama politikalarına göre yönettiği yedeklerde veya teknik kayıtlarda bir süre kopyalar kalabilir; yasal olarak saklamamız gereken kayıtlar da olabilir.</p>
 
   <h2>Güvenlik</h2>

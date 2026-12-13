@@ -301,7 +301,8 @@ public class ShareActivity extends AppCompatActivity {
      * Yukarı sürüklemenin sonu. Paylaşım henüz gönderilmediyse link, "Uygulamada
      * aç" ile aynı yoldan (ACTION_SEND -> ShareReceiverPlugin -> "Yeni Tarif
      * Çıkar") taşınıyor; gönderildiyse uygulama olduğu gibi açılıyor. MainActivity
-     * singleTask: çalışıyorsa onNewIntent ile öne gelir, ikinci bir köprü açılmaz.
+     * singleTop + CLEAR_TOP: çalışıyorsa onNewIntent ile öne gelir, ikinci bir
+     * köprü açılmaz.
      */
     private void launchFullApp() {
         startActivity(mainAppIntent(!jobAccepted));
@@ -311,7 +312,7 @@ public class ShareActivity extends AppCompatActivity {
 
     private Intent mainAppIntent(boolean withShare) {
         Intent intent = new Intent(this, MainActivity.class);
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         if (!withShare) {
             intent.setAction(Intent.ACTION_MAIN);
             intent.addCategory(Intent.CATEGORY_LAUNCHER);

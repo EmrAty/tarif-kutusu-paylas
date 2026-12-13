@@ -47,6 +47,8 @@ import { normalizeSuggestion, normalizeSuggestions } from "../shared/pantrySugge
 import { saveRecipeToTargets, extractionSignature } from "./saveTargets.js";
 import { saveTicket as saveGuestMergeTicket, clearTicket as clearGuestMergeTicket, syncGuestMerge } from "./guestMergeClient.js";
 import { useLanguage, LANGUAGES, translate } from "./i18n.jsx";
+import PlusPlans, { previousStep } from "./PlusPlans.jsx";
+import { billingAvailability, startBilling, manageSubscriptionUrl, PROMO_REDEEM_URL } from "./billing.js";
 
 // ShareReceiver/NativeSplash sadece Android tarafında yazılmış özel native plugin'ler
 // (bkz. app/android/.../ShareReceiverPlugin.java, NativeSplashPlugin.java) - iOS'ta
@@ -453,10 +455,18 @@ async function joinFamily(code, memberName) {
 }
 
 // confirmDeleteFamily: ailenin son üyesi ayrılıyor ve aile silinecek (kullanıcı onayladı).
-async function leaveFamily(familyId, newOwnerUid, { confirmDeleteFamily = false } = {}) {
+async function leaveFamily(familyId, newOwnerUid, { confirmDeleteFamily = false, confirmPlanDetach = false } = {}) {
   return authedFetch("/api/families", {
     method: "POST",
-    body: { action: "leave", familyId, ...(newOwnerUid ? { newOwnerUid } : {}), ...(confirmDeleteFamily ? { confirmDeleteFamily: true } : {}) },
+    body: { action: "leave", familyId, ...(newOwnerUid ? { newOwnerUid } : {}), ...(confirmDeleteFamily ? { confirmDeleteFamily: true } : {}), ...(confirmPlanDetach ? { confirmPlanDetach: true } : {}) },
+  });
+}
+
+// Aile planını bir aileye bağlar (familyId verilmezse sunucu seçer / kurar).
+async function setupFamilyPlan({ familyId, name, memberName } = {}) {
+  return authedFetch("/api/families", {
+    method: "POST",
+    body: { action: "setupPlan", memberName, ...(familyId ? { familyId } : {}), ...(name ? { name } : {}) },
   });
 }
 
@@ -484,6 +494,11 @@ async function deleteFamily(familyId) {
   return authedFetch("/api/families", { method: "POST", body: { action: "delete", familyId } });
 }
 
+async function syncSubscriptionOnServer() {
+  return authedFetch("/api/profile", { method: "POST", body: { action: "syncSubscription" } });
+}
+
+// Yalnızca sunucu test modundayken çalışır (production'da 403).
 async function setPlusFlag(isPlus) {
   return authedFetch("/api/profile", { method: "POST", body: { isPlus } });
 }
@@ -926,6 +941,8 @@ export default function TarifKutusu() {
   // takılsa bile Free hesabın fazla tarifleri açılmaz. Hiç bilinmiyorsa
   // (ilk açılış) kilit gösterilmez; Plus kullanıcıda yanlış kilit görünmesin.
   const [plusStatus, setPlusStatus] = useState(null);
+  // Plus ayrıntısı (/api/profile → plus): kaynak, plan, bitiş tarihi. null = bilinmiyor.
+  const [plusInfo, setPlusInfo] = useState(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [modalView, setModalView] = useState(null); // "account" | "families" | "plus" | "settings" | null
   // Free tarif sınırı dolunca yeni tarif eklemeye çalışınca açılan uyarı.
@@ -977,6 +994,9 @@ export default function TarifKutusu() {
   // birebir aynı desen (bkz. yukarıdaki yorum).
   const languageModalOpenRef = React.useRef(false);
   const languageModalCloseRef = React.useRef(() => {});
+  // Plus penceresi adım adım: Android geri tuşu önce bir önceki adıma döner.
+  // İlk adımda null; o zaman pencere her zamanki gibi kapanır.
+  const plusBackRef = React.useRef(null);
 
   // Herhangi bir "tam ekran" view'dan geri dönüşün ortak yolu: Header'daki ←
   // butonu ve Android backButton'ı ikisi de bunu çağırıyor. FULLSCREEN_VIEWS
@@ -1104,6 +1124,7 @@ export default function TarifKutusu() {
   );
 
   useEffect(() => {
+    setPlusInfo(null);
     if (!plusStatusKey) {
       setPlusStatus(null);
       return;
@@ -1114,7 +1135,9 @@ export default function TarifKutusu() {
     const epoch = plusEpochRef.current;
     authedFetch("/api/profile")
       .then((data) => {
-        if (!cancelled && epoch === plusEpochRef.current) applyPlusStatus(!!data.isPlus);
+        if (cancelled) return;
+        setPlusInfo((prev) => prev || data.plus || null);
+        if (epoch === plusEpochRef.current) applyPlusStatus(!!data.isPlus);
       })
       .catch(() => {
         // alınamazsa son bilinen değer kullanılmaya devam eder
@@ -1197,6 +1220,82 @@ export default function TarifKutusu() {
   useEffect(() => {
     if (familyAccountUid) loadFamiliesState();
   }, [familyAccountUid, personName, loadFamiliesState]);
+
+  // ---------- Plus aboneliği ----------
+  const accountUidRef = useRef(null);
+  accountUidRef.current = familyAccountUid;
+  const applyPlusDetails = useCallback(
+    (uid, data) => {
+      if (accountUidRef.current !== uid || !data) return data; // bu arada hesap değişti
+      setPlusInfo(data.plus || null);
+      applyPlusStatus(!!data.isPlus);
+      return data;
+    },
+    [applyPlusStatus]
+  );
+  const syncPlus = useCallback(
+    () => runFamilyChange(async () => applyPlusDetails(familyAccountUid, await syncSubscriptionOnServer())),
+    [runFamilyChange, applyPlusDetails, familyAccountUid]
+  );
+  const refreshPlusInfo = useCallback(async () => {
+    const uid = accountUidRef.current;
+    if (uid) applyPlusDetails(uid, await authedFetch("/api/profile").catch(() => null));
+  }, [applyPlusDetails]);
+
+  // Aile planı: aile hazır kurulur / bağlanır, uygulama o ailede açılır.
+  const attachFamilyPlan = useCallback(
+    async (familyId) => {
+      const name = personNameRef.current;
+      await runFamilyChange(() =>
+        setupFamilyPlan({
+          familyId,
+          memberName: name,
+          name: name ? translate("families.defaultPlanName", { name }) : translate("families.defaultPlanNameEmpty"),
+        })
+      );
+      await Promise.all([loadFamiliesState(), refreshPlusInfo()]);
+    },
+    [runFamilyChange, loadFamiliesState, refreshPlusInfo]
+  );
+  const planSetupTriedRef = useRef(null);
+  const handlePlusPurchased = useCallback(
+    async (plus) => {
+      if (plus.plan !== "family") {
+        await loadFamiliesState();
+        return;
+      }
+      planSetupTriedRef.current = accountUidRef.current;
+      // Bağlanamazsa (iki ailenin reisi / yer yok) Aileler ekranı nedenini gösterir.
+      if (plus.needsFamily) await attachFamilyPlan().catch(() => loadFamiliesState());
+      else await loadFamiliesState();
+      setModalView("families");
+    },
+    [attachFamilyPlan, loadFamiliesState]
+  );
+  // Satın aldıktan hemen sonra uygulama kapandıysa aile bir sonraki açılışta
+  // kurulur. Yalnızca plan hiçbir aileye bağlanmamışken ve hesap başına bir kez.
+  useEffect(() => {
+    if (!plusInfo?.firstSetup || !plusInfo.needsFamily || modalView === "plus" || planSetupTriedRef.current === familyAccountUid) return;
+    planSetupTriedRef.current = familyAccountUid;
+    attachFamilyPlan().catch(() => {});
+  }, [plusInfo, modalView, familyAccountUid, attachFamilyPlan]);
+  // Bekleyen ödemeler (bkz. billing.js startBilling): Play'de etkin abonelik var
+  // ama sunucu bilmiyorsa bir kez eşitlenir.
+  const billingUid = authUser && !authUser.isAnonymous ? authUser.uid : null;
+  const plusSource = plusInfo ? plusInfo.source || "none" : null;
+  const billingStartedRef = useRef(null);
+  useEffect(() => {
+    if (!billingUid || !plusSource || billingStartedRef.current === billingUid || billingAvailability() !== "ready") return;
+    billingStartedRef.current = billingUid;
+    startBilling(billingUid)
+      .then((active) => (active && plusSource !== "own" ? syncPlus() : null))
+      .then((data) => (data?.isPlus ? loadFamiliesState() : null))
+      .catch(() => {});
+  }, [billingUid, plusSource, syncPlus, loadFamiliesState]);
+  // Plus / Aileler / Hesabım ekranı açılınca plan bilgisi güncellenir.
+  useEffect(() => {
+    if (modalView === "plus" || modalView === "families" || modalView === "account") refreshPlusInfo();
+  }, [modalView, refreshPlusInfo]);
 
   const familiesModalOpen = modalView === "families";
   const hasAnyFamily = families.length + lockedFamilies.length + unverifiedFamilies.length > 0;
@@ -1459,6 +1558,8 @@ export default function TarifKutusu() {
         setLimitModalOpen(false);
       } else if (languageModalOpenRef.current) {
         languageModalCloseRef.current();
+      } else if (modalView === "plus" && plusBackRef.current) {
+        plusBackRef.current();
       } else if (modalView) {
         closeModal();
       } else if (menuOpen) {
@@ -2413,6 +2514,8 @@ export default function TarifKutusu() {
             onReload={loadFamiliesState}
             onChange={runFamilyChange}
             onOpenPlus={() => setModalView("plus")}
+            plusInfo={plusInfo}
+            onAttachPlan={attachFamilyPlan}
             onImportFamily={(familyId) => loadRecipeBucket(familyId)}
           />
         </ModalSheet>
@@ -2433,11 +2536,16 @@ export default function TarifKutusu() {
           closing={modalClosing}
           onClose={closeModal}
           isPlus={isPlus}
+          backRef={plusBackRef}
+          plusInfo={plusInfo}
+          uid={authUser?.uid}
+          isGuest={!!authUser?.isAnonymous}
+          familyMemberCount={families.find((f) => f.plan?.mine)?.members.length || 0}
+          onSync={syncPlus}
+          onPurchased={handlePlusPurchased}
+          onOpenAccount={() => setModalView("account")}
           onToggleTest={async (next) => {
-            await runFamilyChange(async () => {
-              const profile = await setPlusFlag(next);
-              applyPlusStatus(!!profile?.isPlus);
-            });
+            await runFamilyChange(async () => applyPlusDetails(authUser?.uid, await setPlusFlag(next)));
             await loadFamiliesState();
           }}
         />
@@ -2453,6 +2561,7 @@ export default function TarifKutusu() {
             guestMerge={guestMerge && guestMerge.uid === guestMergeUid ? guestMerge : null}
             onRetryMerge={runGuestMergeSync}
             onAccountDeleted={handleAccountDeleted}
+            plusInfo={plusInfo}
           />
         </ModalSheet>
       )}
@@ -6617,7 +6726,7 @@ function FavoritesView({ recipes, familyNameById, isRecipeLocked, onSelect, onOp
 // e-posta yok), sahip işlemleri (çıkar / sahip yap / kodu yenile / sil) ve
 // ayrılma. Riskli her işlem satır içi onay ister; sunucu yetkiyi ayrıca
 // doğrular (arayüz yalnızca kolaylık).
-function FamilyCard({ family: f, currentUid, busy, setBusy, onReload, onChange = (action) => action(), importState, onImport, onOpenPlus }) {
+function FamilyCard({ family: f, currentUid, busy, setBusy, onReload, onChange = (action) => action(), importState, onImport, onOpenPlus, plusInfo, onAttachPlan }) {
   const { t } = useLanguage();
   const [confirm, setConfirm] = useState(null); // { type, uid?, name? }
   const [openMember, setOpenMember] = useState(null);
@@ -6638,6 +6747,10 @@ function FamilyCard({ family: f, currentUid, busy, setBusy, onReload, onChange =
   const lastMember = others.length === 0;
   const me = f.members.find((m) => m.uid === currentUid);
   const memberLabel = (m) => m.name || (m.isAnonymous ? t("families.guestUser") : t("families.unnamedMember"));
+  const planMine = !!f.plan?.mine;
+  // Aile planım var ama bu ailede kullanılmıyor: buraya bağlanabilir.
+  const canAttachPlan = manage && !f.plan && plusInfo?.source === "own" && plusInfo.plan === "family";
+  const overSeats = f.members.some((m) => m.overSeats);
   const legacyCode = typeof f.inviteCode === "string" && f.inviteCode.length === 6;
 
   // Açık onay / üye menüsü, başka cihazdaki bir değişiklik (çıkarma, devir,
@@ -6717,6 +6830,8 @@ function FamilyCard({ family: f, currentUid, busy, setBusy, onReload, onChange =
     if (confirm.type === "rotate") return t("families.confirmRotate");
     if (confirm.type === "remove") return t("families.confirmRemove", { name: confirm.name });
     if (confirm.type === "transfer") return t("families.confirmTransfer", { name: confirm.name });
+    if (confirm.type === "planMove") return t("families.confirmPlanMove");
+    if (confirm.type === "leave" && planMine && !lastMember) return `${t("families.confirmLeavePlan")} ${t("families.confirmLeaveOwner")}`;
     if (confirm.type === "leave") return lastMember ? t("families.confirmLeaveLast") : isOwner ? t("families.confirmLeaveOwner") : t("families.confirmLeave");
     if (confirm.type === "delete") return t("families.confirmDeleteFamily");
     return "";
@@ -6726,8 +6841,9 @@ function FamilyCard({ family: f, currentUid, busy, setBusy, onReload, onChange =
     remove: { label: t("families.confirmRemoveYes"), color: COLORS.danger, act: () => removeFamilyMember(f.id, confirm?.uid) },
     transfer: { label: t("families.confirmTransferYes"), color: COLORS.forest, act: () => transferFamilyOwnership(f.id, confirm?.uid) },
     leave: lastMember
-      ? { label: t("families.confirmLeaveLastYes"), color: COLORS.danger, act: () => leaveFamily(f.id, undefined, { confirmDeleteFamily: true }) }
-      : { label: t("families.confirmLeaveYes"), color: COLORS.danger, act: () => leaveFamily(f.id, isOwner ? newOwner : undefined) },
+      ? { label: t("families.confirmLeaveLastYes"), color: COLORS.danger, act: () => leaveFamily(f.id, undefined, { confirmDeleteFamily: true, confirmPlanDetach: planMine }) }
+      : { label: t("families.confirmLeaveYes"), color: COLORS.danger, act: () => leaveFamily(f.id, isOwner ? newOwner : undefined, { confirmPlanDetach: planMine }) },
+    planMove: { label: t("families.confirmPlanMoveYes"), color: COLORS.forest, act: () => onAttachPlan(f.id) },
     delete: { label: t("families.confirmDeleteYes"), color: COLORS.danger, act: () => deleteFamily(f.id) },
   };
 
@@ -6785,6 +6901,34 @@ function FamilyCard({ family: f, currentUid, busy, setBusy, onReload, onChange =
         </div>
       )}
 
+      {f.plan && (
+        <div style={{ margin: "0 0 14px", fontSize: "13px", color: COLORS.ink, lineHeight: 1.45 }}>
+          <span style={{ display: "inline-flex", alignItems: "center", gap: "6px", fontWeight: 700, color: COLORS.forestDark }}>
+            <Crown size={14} color={COLORS.mustardDark} /> {t("families.planBadge", { used: f.members.length, seats: f.plan.seats })}
+          </span>
+          {planMine && f.members.length >= f.plan.seats && (
+            <div style={{ marginTop: "6px" }}>
+              <p style={{ margin: "0 0 4px", color: COLORS.inkSoft }}>{overSeats ? t("families.overSeatsHint") : t("families.planFull")}</p>
+              <button onClick={onOpenPlus} style={{ ...linkButton(COLORS.forest), paddingLeft: 0 }}>
+                {t("families.increaseSeats")}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+      {canAttachPlan && (
+        <div style={{ margin: "0 0 14px" }}>
+          <button
+            onClick={() => (plusInfo.needsFamily ? run(() => onAttachPlan(f.id)) : ask({ type: "planMove" }))}
+            disabled={busy}
+            style={solidButton(COLORS.mustard, COLORS.forestDark)}
+          >
+            {t("families.planUseHere")}
+          </button>
+          {confirm?.type === "planMove" && confirmBox}
+        </div>
+      )}
+
       {!locked && (
       <>
       <div style={{ fontSize: "12px", color: COLORS.inkSoft, marginBottom: "6px" }}>{t("families.inviteCode")}</div>
@@ -6823,6 +6967,7 @@ function FamilyCard({ family: f, currentUid, busy, setBusy, onReload, onChange =
                   {memberLabel(m)}
                   {m.isOwner && <span style={{ color: COLORS.mustardDark, fontWeight: 600 }}>{t("families.ownerSuffix")}</span>}
                   {self && <span style={{ color: COLORS.inkSoft }}>{t("families.youSuffix")}</span>}
+                  {m.overSeats && <span style={{ color: COLORS.danger, fontSize: "12px" }}> · {t("families.overSeats")}</span>}
                 </span>
                 {canManage && (
                   <button
@@ -6840,9 +6985,11 @@ function FamilyCard({ family: f, currentUid, busy, setBusy, onReload, onChange =
               </div>
               {canManage && open && !rowConfirm && (
                 <div style={{ display: "flex", gap: "8px", justifyContent: "flex-end", paddingTop: "4px" }}>
-                  <button onClick={() => ask({ type: "transfer", uid: m.uid, name: memberLabel(m) })} disabled={busy} style={linkButton(COLORS.forest)}>
-                    {t("families.makeOwner")}
-                  </button>
+                  {!planMine && (
+                    <button onClick={() => ask({ type: "transfer", uid: m.uid, name: memberLabel(m) })} disabled={busy} style={linkButton(COLORS.forest)}>
+                      {t("families.makeOwner")}
+                    </button>
+                  )}
                   <button onClick={() => ask({ type: "remove", uid: m.uid, name: memberLabel(m) })} disabled={busy} style={linkButton(COLORS.danger)}>
                     {t("families.removeMember")}
                   </button>
@@ -6898,7 +7045,7 @@ function FamilyCard({ family: f, currentUid, busy, setBusy, onReload, onChange =
   );
 }
 
-function FamiliesView({ isPlus, families, unverifiedFamilies = [], lockedFamilies = [], personName, currentUid, onReload, onChange = (action) => action(), onOpenPlus, onImportFamily }) {
+function FamiliesView({ isPlus, families, unverifiedFamilies = [], lockedFamilies = [], personName, currentUid, onReload, onChange = (action) => action(), onOpenPlus, onImportFamily, plusInfo, onAttachPlan }) {
   const { t } = useLanguage();
   const [nameDraft, setNameDraft] = useState("");
   const [codeDraft, setCodeDraft] = useState("");
@@ -6909,27 +7056,6 @@ function FamiliesView({ isPlus, families, unverifiedFamilies = [], lockedFamilie
   // Bütün hook'lar aşağıdaki erken dönüşten ÖNCE: Plus bilgisi sonradan
   // yüklenince hook sırası değişmemeli.
   const [repairCodes, setRepairCodes] = useState({});
-
-  // Plus kapatılmış ama hâlâ üyesi olduğu aileler varsa (ör. Plus'ı kapattı), onları
-  // görüp ayrılabilsin diye upsell sadece hiç ailesi yoksa tam ekran gösteriliyor.
-  // Doğrulanamayan aile de sayılır: ondan da ayrılabilmeli.
-  if (!isPlus && families.length === 0 && unverifiedFamilies.length === 0 && lockedFamilies.length === 0) {
-    return (
-      <div style={{ borderRadius: "14px", border: `1px solid ${COLORS.line}`, background: COLORS.panel, padding: "28px", boxShadow: CARD_SHADOW, textAlign: "center" }}>
-        <Users size={26} color={COLORS.forest} style={{ marginBottom: "10px" }} />
-        <h2 style={{ fontFamily: SERIF, fontSize: "18px", color: COLORS.ink, margin: "0 0 8px" }}>{t("families.plusOnlyTitle")}</h2>
-        <p style={{ fontSize: "14px", color: COLORS.inkSoft, margin: "0 0 16px" }}>
-          {t("families.plusOnlyBody")}
-        </p>
-        <button
-          onClick={onOpenPlus}
-          style={{ padding: "10px 18px", borderRadius: "8px", fontWeight: 700, background: COLORS.mustard, color: COLORS.forestDark, border: "none", cursor: "pointer" }}
-        >
-          {t("families.reviewPlus")}
-        </button>
-      </div>
-    );
-  }
 
   const atLimit = families.length + lockedFamilies.length + unverifiedFamilies.length >= MAX_FAMILIES;
 
@@ -7037,11 +7163,74 @@ function FamiliesView({ isPlus, families, unverifiedFamilies = [], lockedFamilie
     }
   };
 
+  // Plus'sız kullanıcı da davet koduyla katılabilir: aile planı olan ailede Plus'ı reis öder.
+  const joinFreeCard = (
+    <div style={{ borderRadius: "14px", border: `1px solid ${COLORS.line}`, background: COLORS.panel, padding: "24px", boxShadow: CARD_SHADOW }}>
+      <h3 style={{ fontFamily: SERIF, fontSize: "17px", color: COLORS.ink, margin: "0 0 4px" }}>{t("families.joinFreeTitle")}</h3>
+      <p style={{ fontSize: "13px", color: COLORS.inkSoft, margin: "0 0 12px" }}>{t("families.joinFreeBody")}</p>
+      <div style={{ display: "flex", gap: "8px" }}>
+        <input
+          value={codeDraft}
+          onChange={(e) => setCodeDraft(e.target.value.toUpperCase())}
+          placeholder={t("families.codePlaceholder")}
+          aria-label={t("families.codePlaceholder")}
+          maxLength={16}
+          autoCapitalize="characters"
+          autoComplete="off"
+          spellCheck={false}
+          style={inputStyle}
+        />
+        <button
+          onClick={handleJoin}
+          disabled={busy}
+          style={{ padding: "10px 16px", borderRadius: "8px", fontWeight: 700, background: COLORS.forest, color: "#F3EFE6", border: "none", cursor: "pointer", flexShrink: 0 }}
+        >
+          {t("families.join")}
+        </button>
+      </div>
+      {error && (
+        <div role="alert" style={{ fontSize: "13px", padding: "10px 12px", borderRadius: "8px", background: "#F5E4E0", color: COLORS.danger, marginTop: "12px" }}>
+          {error}
+        </div>
+      )}
+    </div>
+  );
+  const ownedCount = families.filter((f) => f.ownerUid === currentUid).length;
+
+  // Plus kapatılmış ama hâlâ üyesi olduğu aileler varsa (ör. Plus'ı kapattı), onları
+  // görüp ayrılabilsin diye upsell sadece hiç ailesi yoksa tam ekran gösteriliyor.
+  // Doğrulanamayan aile de sayılır: ondan da ayrılabilmeli.
+  if (!isPlus && families.length === 0 && unverifiedFamilies.length === 0 && lockedFamilies.length === 0) {
+    return (
+      <div style={{ display: "flex", flexDirection: "column", gap: "20px" }}>
+      <div style={{ borderRadius: "14px", border: `1px solid ${COLORS.line}`, background: COLORS.panel, padding: "28px", boxShadow: CARD_SHADOW, textAlign: "center" }}>
+        <Users size={26} color={COLORS.forest} style={{ marginBottom: "10px" }} />
+        <h2 style={{ fontFamily: SERIF, fontSize: "18px", color: COLORS.ink, margin: "0 0 8px" }}>{t("families.plusOnlyTitle")}</h2>
+        <p style={{ fontSize: "14px", color: COLORS.inkSoft, margin: "0 0 16px" }}>
+          {t("families.plusOnlyBody")}
+        </p>
+        <button
+          onClick={onOpenPlus}
+          style={{ padding: "10px 18px", borderRadius: "8px", fontWeight: 700, background: COLORS.mustard, color: COLORS.forestDark, border: "none", cursor: "pointer" }}
+        >
+          {t("families.reviewPlus")}
+        </button>
+      </div>
+      {joinFreeCard}
+      </div>
+    );
+  }
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "20px" }}>
       {/* Plus'sızken "Yeni Aile" paneli (hata kutusunun asıl yeri) görünmez;
           ayrılma / onarım hataları kaybolmasın. */}
-      {error && !isPlus && (
+      {plusInfo?.needsFamily && (
+        <div role="status" style={{ fontSize: "14px", lineHeight: 1.45, padding: "12px 14px", borderRadius: "12px", background: "#F6ECD4", color: COLORS.ink }}>
+          {t(ownedCount > 0 ? "families.planChoose" : atLimit ? "families.errorPlanNoRoom" : "families.planNoFamily")}
+        </div>
+      )}
+      {error && !isPlus && atLimit && (
         <div role="alert" style={{ display: "flex", alignItems: "flex-start", gap: "8px", fontSize: "13px", padding: "10px 12px", borderRadius: "8px", background: "#F5E4E0", color: COLORS.danger }}>
           <AlertCircle size={14} style={{ marginTop: "2px", flexShrink: 0 }} />
           <span>{error}</span>
@@ -7097,8 +7286,12 @@ function FamiliesView({ isPlus, families, unverifiedFamilies = [], lockedFamilie
           importState={importState[f.id]}
           onImport={handleImport}
           onOpenPlus={onOpenPlus}
+          plusInfo={plusInfo}
+          onAttachPlan={onAttachPlan}
         />
       ))}
+
+      {!isPlus && !atLimit && joinFreeCard}
 
       {!isPlus && lockedFamilies.length === 0 && (
         <div style={{ borderRadius: "14px", border: `1px dashed ${COLORS.mustard}`, background: COLORS.panel, padding: "20px", textAlign: "center" }}>
@@ -7203,27 +7396,12 @@ function FamiliesView({ isPlus, families, unverifiedFamilies = [], lockedFamilie
   );
 }
 
-// Plus satın alma modalı — ŞİMDİLİK YALNIZCA ARAYÜZ. Ödeme altyapısı (Google
-// Play Billing / StoreKit / RevenueCat) bağlı değil: "Satın alımları geri
-// yükle" ve "Kodun var mı?" hiçbir işlem yapmıyor. Ana CTA kapalı test
-// süresince test Plus anahtarını açıp kapatıyor (aşağıdaki CLOSED TEST notu).
+// Plus satın alma modalı. Plan seçimi ve Google Play satın alması
+// PlusPlans.jsx'te; Plus'ı yalnızca sunucu açar (bkz. api/_lib/subscription.js).
 // Kilitli tarif kartına dokununca, yan menüdeki "Plus"tan, ücretsiz limit
 // penceresinden ve Aileler'den açılır (modalView === "plus"). Kapanış:
 // X, karartılmış alana dokunma, Android geri tuşu, Escape — hepsi App'teki
 // closeModal() ile aynı yoldan (çıkış animasyonu SCREEN_EXIT_MS).
-//
-// FİYATLAR YER TUTUCU: gerçek fiyatlar ileride mağazadan (yerelleştirilmiş)
-// okunacak. Buradaki "XX,XX" değerleri bilerek rakam içermiyor.
-const PLUS_PRICE_PLACEHOLDER = {
-  monthly: "₺XX,XX",
-  yearly: "₺XXX,XX",
-};
-
-// Mağaza bağlanana kadar butonlar bilerek işlevsiz; geliştirmede konsola not düşülüyor.
-function plusNotConnected(action, detail) {
-  if (import.meta.env.DEV) console.info(`[PlusModal] ${action}: ödeme sistemi henüz bağlı değil`, detail ?? "");
-}
-
 const PLUS_SHEET_IN_MS = 280;
 
 // Plus avantaj kartındaki iki renkli ikonlar. Geometri Lucide'ın NotebookPen,
@@ -7312,11 +7490,30 @@ const PLUS_DRAG_MIN_SWIPE_PX = 24;
 const PLUS_DRAG_VELOCITY_WINDOW_MS = 100;
 const PLUS_DRAG_SNAP_MS = 220;
 
-function PlusModal({ closing, onClose, isPlus, onToggleTest }) {
+function PlusModal({ closing, onClose, backRef, isPlus, plusInfo, uid, isGuest, familyMemberCount, onSync, onPurchased, onOpenAccount, onToggleTest }) {
   const { t } = useLanguage();
-  const [plan, setPlan] = useState("monthly"); // "monthly" | "yearly" — yalnızca bu modalın state'i
   const [testBusy, setTestBusy] = useState(false);
   const sheetRef = useRef(null);
+  const contentRef = useRef(null);
+  // Adımlar: "type" → "seats" (yalnızca aile) → "price" (bkz. PlusPlans.jsx).
+  // Aile planı olan kişi doğrudan kişi sayısı adımında başlar.
+  const ownPlan = plusInfo?.source === "own" ? plusInfo.plan : null;
+  const [plan, setPlan] = useState(ownPlan || "individual");
+  const [step, setStep] = useState(ownPlan === "family" ? "seats" : "type");
+  const goToStep = (next) => {
+    setStep(next);
+    if (contentRef.current) contentRef.current.scrollTop = 0;
+    // Dokunulan düğme ekrandan kalkıyor; odak diyalogda kalsın.
+    sheetRef.current?.focus({ preventScroll: true });
+  };
+  const stepBack = previousStep(step, plan);
+  useEffect(() => {
+    if (!backRef) return undefined;
+    backRef.current = stepBack ? () => goToStep(stepBack) : null;
+    return () => {
+      backRef.current = null;
+    };
+  }, [backRef, stepBack]);
 
   // Arka plan kaymasın; açılınca odak X'e gelsin; Escape (web) kapatır.
   useEffect(() => {
@@ -7407,11 +7604,6 @@ function PlusModal({ closing, onClose, isPlus, onToggleTest }) {
     { icon: "lockKeyhole", text: t("plusModal.benefitUnlock") },
     { icon: "users", text: t("plusModal.benefitFamilies") },
   ];
-  const plans = [
-    { key: "monthly", label: t("plusModal.monthly"), suffix: t("plusModal.perMonth") },
-    { key: "yearly", label: t("plusModal.yearly"), suffix: t("plusModal.perYear") },
-  ];
-  const activePlan = plans.find((p) => p.key === plan);
   const linkButton = {
     background: "transparent",
     border: "none",
@@ -7536,6 +7728,7 @@ function PlusModal({ closing, onClose, isPlus, onToggleTest }) {
             ekranın en altına kadar uzanır, içerik gezinme çubuğunun üstünde kalır.
             Geniş ekranlarda içerik sütunu ortada, sheet yine kenardan kenara. */}
         <div
+          ref={contentRef}
           style={{
             overflowY: "auto",
             overscrollBehavior: "contain",
@@ -7550,6 +7743,13 @@ function PlusModal({ closing, onClose, isPlus, onToggleTest }) {
           {/* Tek merkez ekseni: içerik sütunu flex column + center; X absolute
               olduğu için akışı/ortalamayı etkilemiyor. */}
           <div style={{ maxWidth: "520px", margin: "0 auto", display: "flex", flexDirection: "column", alignItems: "stretch" }}>
+          {step !== "type" && (
+            <h2 id="plus-modal-title" style={{ fontFamily: SERIF, fontSize: "24px", lineHeight: 1.2, fontWeight: 700, color: COLORS.forestDark, margin: "14px 36px 18px", textAlign: "center" }}>
+              {t(step === "seats" ? "plusModal.stepSeats" : "plusModal.stepPrice")}
+            </h2>
+          )}
+          {step === "type" && (
+          <>
           {/* Üst ikon: PNG en-boy oranı korunarak 88 px genişlikte, margin auto ile
               ortada; translateX ile şapka gövdesinin merkezi tam ortaya alınıyor. */}
           <div aria-hidden="true" style={{ width: "88px", margin: "8px auto 12px", flexShrink: 0 }}>
@@ -7594,91 +7794,34 @@ function PlusModal({ closing, onClose, isPlus, onToggleTest }) {
               </li>
             ))}
           </ul>
+          </>
+          )}
 
-          <div style={{ border: `1px solid ${COLORS.line}`, borderRadius: "18px", overflow: "hidden", marginBottom: "16px" }}>
-            <div role="radiogroup" aria-label={t("plusModal.planLabel")} style={{ display: "flex", padding: "4px", gap: "4px", borderBottom: `1px solid ${COLORS.line}` }}>
-              {plans.map((p) => {
-                const selected = plan === p.key;
-                return (
-                  <button
-                    key={p.key}
-                    role="radio"
-                    aria-checked={selected}
-                    className="plus-plan-btn"
-                    onClick={() => setPlan(p.key)}
-                    style={{
-                      flex: "1 1 0",
-                      minWidth: 0,
-                      minHeight: "44px",
-                      padding: "0 8px",
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      borderRadius: "9999px",
-                      border: "none",
-                      background: selected ? COLORS.mustard : "transparent",
-                      color: COLORS.forestDark,
-                      fontSize: "16px",
-                      fontWeight: selected ? 700 : 600,
-                      cursor: "pointer",
-                      transition: "background 160ms ease",
-                    }}
-                  >
-                    {p.label}
-                  </button>
-                );
-              })}
-            </div>
-            <div style={{ padding: "12px 16px 14px", display: "flex", flexDirection: "column", alignItems: "center", textAlign: "center" }}>
-              <div style={{ fontSize: "16px", fontWeight: 600, color: COLORS.forestDark }}>{t("appName")} Plus</div>
-              {/* Fiyat + "/ ay": ortak taban çizgisinde, satır kartın ortasında. */}
-              <div style={{ marginTop: "2px", display: "flex", alignItems: "baseline", justifyContent: "center", gap: "6px", color: COLORS.forestDark }}>
-                <span style={{ fontSize: "32px", lineHeight: 1.2, fontWeight: 800, letterSpacing: "-0.01em" }}>{PLUS_PRICE_PLACEHOLDER[plan]}</span>
-                <span style={{ fontSize: "17px" }}>{activePlan.suffix}</span>
-              </div>
-            </div>
-          </div>
-
-          {/* GEÇİCİ — CLOSED TEST: ana CTA şimdilik eski Plus ekranındaki test
-              anahtarını çalıştırıyor (onToggleTest → App'teki setPlusFlag +
-              rememberPlusStatus + loadFamiliesState; /api/profile isPlus). Seçili
-              plan (aylık/yıllık) bu işlemi etkilemez. Gerçek ödeme altyapısı
-              bağlandığında bu test toggle kaldırılacak ve CTA gerçek satın alma
-              akışına bağlanacak. */}
-          <button
-            className="plus-cta"
-            onClick={handleTestToggle}
-            disabled={testBusy}
-            aria-busy={testBusy || undefined}
-            style={{
-              width: "100%",
-              minHeight: "54px",
-              padding: "0 20px",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              textAlign: "center",
-              borderRadius: "9999px",
-              border: "none",
-              background: COLORS.mustard,
-              color: COLORS.forestDark,
-              fontSize: "18px",
-              fontWeight: 700,
-              cursor: testBusy ? "default" : "pointer",
-              opacity: testBusy ? 0.6 : 1,
-              boxShadow: CARD_SHADOW,
-            }}
-          >
-            {isPlus ? t("plusModal.ctaDisableTest") : t("plusModal.cta")}
-          </button>
-
-          <button onClick={() => plusNotConnected("Satın alımları geri yükle")} style={{ ...linkButton, color: COLORS.forestDark, marginTop: "10px" }}>
-            {t("plusModal.restore")}
-          </button>
-          <p style={{ fontSize: "13px", color: COLORS.inkSoft, margin: "2px 0 6px", textAlign: "center" }}>{t("plusModal.manageNote")}</p>
-          <button onClick={() => plusNotConnected("Kodun var mı?")} style={{ ...linkButton, color: COLORS.mustardDark }}>
-            {t("plusModal.promo")}
-          </button>
+          <PlusPlans
+            colors={COLORS}
+            step={step}
+            onStep={goToStep}
+            plan={plan}
+            onPlan={setPlan}
+            plusInfo={plusInfo}
+            uid={uid}
+            isGuest={isGuest}
+            familyMemberCount={familyMemberCount}
+            onSync={onSync}
+            onPurchased={onPurchased}
+            onOpenAccount={onOpenAccount}
+          />
+          {step === "type" && billingAvailability() === "ready" && (
+            <a href={PROMO_REDEEM_URL} target="_blank" rel="noopener noreferrer" style={{ ...linkButton, color: COLORS.mustardDark }}>
+              {t("plusModal.promo")}
+            </a>
+          )}
+          {/* Yalnızca sunucu test modunda (PLUS_TEST_MODE); production'da görünmez. */}
+          {plusInfo?.testMode && (
+            <button onClick={handleTestToggle} disabled={testBusy} style={{ ...linkButton, color: COLORS.inkSoft }}>
+              {t(isPlus ? "plusModal.testOff" : "plusModal.testOn")}
+            </button>
+          )}
 
           <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: "10px", marginTop: "12px", fontSize: "13px" }}>
             <a href={PRIVACY_POLICY_URL} target="_blank" rel="noopener noreferrer" style={{ color: COLORS.ink, textDecoration: "none", padding: "6px 2px" }}>
@@ -7697,7 +7840,7 @@ function PlusModal({ closing, onClose, isPlus, onToggleTest }) {
   );
 }
 
-function AccountView({ authUser, personName, onSignOut, onImportPersonal, guestMerge, onRetryMerge, onAccountDeleted }) {
+function AccountView({ authUser, personName, onSignOut, onImportPersonal, guestMerge, onRetryMerge, onAccountDeleted, plusInfo }) {
   const { t } = useLanguage();
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [linking, setLinking] = useState(false);
@@ -8069,15 +8212,16 @@ function AccountView({ authUser, personName, onSignOut, onImportPersonal, guestM
         </button>
       </div>
 
-      {deleteOpen && <DeleteAccountModal onClose={() => setDeleteOpen(false)} onDeleted={onAccountDeleted} />}
+      {deleteOpen && <DeleteAccountModal onClose={() => setDeleteOpen(false)} onDeleted={onAccountDeleted} plusInfo={plusInfo} />}
     </div>
   );
 }
 
 // "Hesabı Sil" onayı. Silme sunucuda (DELETE /api/account) yapılıyor; başarılı
 // olunca onDeleted cihazdaki hesap verisini temizleyip oturumu kapatıyor.
-function DeleteAccountModal({ onClose, onDeleted }) {
+function DeleteAccountModal({ onClose, onDeleted, plusInfo }) {
   const { t } = useLanguage();
+  const ownPlan = plusInfo?.source === "own" && plusInfo.store === "play_store" ? plusInfo : null;
   const [state, setState] = useState("idle"); // idle | busy | error | done
 
   const handleDelete = async () => {
@@ -8127,6 +8271,15 @@ function DeleteAccountModal({ onClose, onDeleted }) {
               <li>{t("account.deleteConfirmItem3")}</li>
             </ul>
             <p style={{ fontSize: "12px", color: COLORS.inkSoft, margin: "0 0 16px" }}>{t("account.deleteConfirmFamilies")}</p>
+            {ownPlan && (
+              <div style={{ fontSize: "13px", lineHeight: 1.45, color: COLORS.ink, background: "#F5E4E0", borderRadius: "10px", padding: "10px 12px", margin: "0 0 16px" }}>
+                {ownPlan.willRenew && <p style={{ margin: "0 0 6px", fontWeight: 600 }}>{t("account.deleteSubscription")}</p>}
+                {ownPlan.plan === "family" && <p style={{ margin: "0 0 6px" }}>{t("account.deleteSubscriptionFamily")}</p>}
+                <a href={manageSubscriptionUrl(ownPlan.productId)} target="_blank" rel="noopener noreferrer" style={{ color: COLORS.danger, fontWeight: 700 }}>
+                  {t("plusModal.manage")}
+                </a>
+              </div>
+            )}
             {state === "error" && <div style={{ fontSize: "12px", color: COLORS.danger, marginBottom: "12px" }}>{t("account.deleteFailed")}</div>}
             <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
               <button

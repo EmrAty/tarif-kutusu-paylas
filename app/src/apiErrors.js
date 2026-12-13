@@ -32,6 +32,16 @@ export const SERVER_ERROR_KEYS = {
   not_owner: "families.errorNotOwner",
   member_not_found: "families.errorMemberNotFound",
   family_locked: "families.errorLocked",
+  // Plus aboneliği (api/profile.js, api/families.js)
+  plus_required: "families.errorPlusRequired",
+  family_full: "families.errorFull",
+  plan_owner: "families.errorPlanOwner",
+  plan_owner_leave: "families.errorPlanOwnerLeave",
+  family_limit: "families.errorPlanNoRoom",
+  choose_family: "families.planChoose",
+  setup_in_progress: "errors.tooManyInFlight",
+  billing_unavailable: "plusModal.error.network",
+  billing_rate_limited: "errors.rateLimited",
   // Grup 5
   notify_rate_limited: "notify.rateLimited",
   recipe_not_found: "notify.recipeNotFound",

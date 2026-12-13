@@ -5,6 +5,10 @@
 // Hiçbir gerçek sisteme bağlanmaz.
 import fengari from "fengari";
 
+// Eski testler Plus'ı profildeki test bayrağıyla kuruyor; gerçek abonelik yolu
+// test/subscription.test.mjs içinde bu mod KAPALIYKEN sınanıyor.
+process.env.PLUS_TEST_MODE ??= "1";
+
 const { lua, lauxlib, lualib, to_luastring, to_jsstring } = fengari;
 
 export function createMemoryRedis(db = new Map()) {
