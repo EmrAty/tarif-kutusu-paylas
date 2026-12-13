@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="tr"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#2F4A3D"><meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#244732"><meta name="robots" content="noindex,nofollow">
 <title>Tarif Kutusu Paneli</title><link rel="icon" href="/panel/simge-192.png"><link rel="apple-touch-icon" href="/panel/simge-180.png"><link rel="manifest" href="/panel/manifest.json">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="TK Panel">
 <style>
@@ -12,16 +12,34 @@ html,body{margin:0;background:#F3EFE6}
 --cds-font-size-caption:12px;--cds-font-size-body:14px;--cds-font-size-heading:17px;--cds-font-size-title:24px;
 --cds-font-weight-medium:600;--cds-dur-slow:.3s;--cds-ease-out:cubic-bezier(.2,.8,.2,1)}
 .dash-skeleton{background:#EFE8D9;border-radius:8px}
-.giris{min-height:100dvh;box-sizing:border-box;padding:24px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;font-family:var(--font-anthropic-sans);color:#2A2620}
+#acilis{position:fixed;inset:0;z-index:100;background:#244732;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;transition:opacity .35s ease-out}
+#acilis.bitti{opacity:0;pointer-events:none}
+#acilis svg{width:148px;height:148px}
+#acilis path{fill:none;stroke-width:19;stroke-linecap:round;stroke-linejoin:round}
+#acilis b{font:400 1.45rem Charter,Georgia,serif;color:#F3EFE6;letter-spacing:.01em}
+@media (prefers-reduced-motion:no-preference){
+  /* Üç çizgi de 0 noktasından aynı anda çıkar: yukarı, sağa ve grafik. */
+  #acilis path{stroke-dasharray:1 2;animation:ciz 1.1s cubic-bezier(.45,.05,.35,1) .1s backwards}
+  #acilis svg{animation:zipla .35s ease-out 1.2s}
+  #acilis b{animation:yuksel .45s cubic-bezier(.2,.8,.2,1) .75s backwards}
+  @keyframes ciz{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
+  @keyframes zipla{50%{transform:scale(1.07)}}
+  @keyframes yuksel{from{opacity:0;transform:translateY(12px)}}
+}
+.giris{background:#244732;min-height:100dvh;box-sizing:border-box;padding:24px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;font-family:var(--font-anthropic-sans);color:#2A2620}
 .giris img{width:72px;height:72px;border-radius:18px}
-.giris h1{font:400 1.5rem Charter,Georgia,serif;margin:0;color:#1E3129}
+.giris h1{font:400 1.5rem Charter,Georgia,serif;margin:0;color:#F3EFE6}
 .giris input,.giris button{width:100%;max-width:320px;box-sizing:border-box;font:inherit;font-size:16px;padding:13px 16px;border-radius:14px;border:1px solid #E6DECD;background:#fff;color:inherit}
-.giris button{background:#2F4A3D;border-color:#2F4A3D;color:#F3EFE6;font-weight:600}
+.giris button{background:linear-gradient(135deg,#F0CF7E,#D9A842);border-color:#C9911F;color:#1E3129;font-weight:600}
 .kur{width:100%;box-sizing:border-box;margin:0 0 12px;padding:13px 16px;border-radius:16px;border:1px solid #C9911F;background:linear-gradient(135deg,#F0CF7E,#D9A842);color:#1E3129;font:600 15px var(--font-anthropic-sans);text-align:center}
-.giris p{margin:0;min-height:1.3em;font-size:14px;color:#A23B2E}
+.giris p{margin:0;min-height:1.3em;font-size:14px;color:#F5C9B8}
 </style>
 <script src="/panel/d3.min.js"></script><script src="/panel/dash.js"></script>
-</head><body><form id="giris" class="giris" hidden>
+</head><body><div id="acilis" aria-hidden="true"><svg viewBox="100 90 320 320"><defs>
+<linearGradient id="ac-a" gradientUnits="userSpaceOnUse" x1="136" y1="122" x2="390" y2="376"><stop offset="0" stop-color="#E9C672"/><stop offset=".5" stop-color="#C08A2A"/><stop offset="1" stop-color="#E2B95A"/></linearGradient>
+<linearGradient id="ac-l" gradientUnits="userSpaceOnUse" x1="130" y1="260" x2="385" y2="125"><stop offset="0" stop-color="#D9A842"/><stop offset="1" stop-color="#F5DC9A"/></linearGradient></defs>
+<path pathLength="1" stroke="url(#ac-l)" d="M136 376L238 248L294 282L374 158"/><path pathLength="1" stroke="url(#ac-a)" d="M136 376V122"/><path pathLength="1" stroke="url(#ac-a)" d="M136 376H390"/></svg><b>Tarif Kutusu</b></div>
+<form id="giris" class="giris" hidden>
 <img src="/panel/simge-192.png" alt=""><h1>Tarif Kutusu Paneli</h1>
 <input id="giris-anahtar" type="password" autocomplete="current-password" aria-label="Panel anahtarı" placeholder="Panel anahtarı">
 <button type="submit">Giriş</button><p id="giris-hata" role="alert"></p>
@@ -275,6 +293,7 @@ html,body{margin:0;background:#F3EFE6}
   .tk-detail:not([hidden]){animation:tkIn .16s ease-out}
 }
 .tk-spark{min-width:0}.tk-spark svg{display:block}
+.tk-more,.tk-upd-close{display:none}
 /* ===== Telefon ===== */
 @media (max-width:799px){
   .tk{overflow-x:clip;-webkit-tap-highlight-color:transparent}
@@ -300,6 +319,13 @@ html,body{margin:0;background:#F3EFE6}
   .tk-detail-body{overflow:visible;padding:18px 16px}
   .tk-detail:not([hidden]){animation:none}
   .tk-wheel{display:flex;flex-direction:column-reverse;gap:8px;overflow:visible;min-height:0;touch-action:auto;cursor:default}
+  .tk-updates:not(.is-all) .tk-item:not(.is-last3){display:none!important}
+  .tk-updates:not(.is-all) > .tk-pills{display:none}
+  .tk-item.is-plan{order:-1}
+  .tk-updates:not(.is-all){cursor:pointer}
+  .tk-updates:not(.is-all) > .tk-more{display:block;font:600 14px var(--font-anthropic-sans);color:#9C6F14;background:none;border:0;padding:8px 0 0;text-align:center}
+  .tk-updates.is-all .tk-upd-close{display:inline-flex}
+  .tk-grid.has-updates > .tk-card:not(.tk-updates),.tk.has-updates > .tk-top,.tk.has-updates > .kur{display:none}
   .tk-wheel::before,.tk-wheel::after,.tk-wheel-foot,.tk-updates > .tk-h .tk-muted{display:none}
   .tk-item,.tk-item.is-active{position:static;display:block!important;height:auto;transform:none!important;opacity:1!important;transition:none;
     border-color:#EFE8D9;box-shadow:none;background:#FFFDF8;padding:10px 12px;flex:none}
@@ -323,7 +349,7 @@ html,body{margin:0;background:#F3EFE6}
     <div class="tk-grid" id="panel">
 
       <section class="tk-card tk-updates" id="guncellemeler" aria-label="Güncellemeler">
-        <div class="tk-h"><h2>Güncellemeler</h2><span class="tk-muted" data-draw="wheel-count" data-source="updates">—</span></div>
+        <div class="tk-h"><h2>Güncellemeler</h2><span class="tk-muted" data-draw="wheel-count" data-source="updates">—</span><button type="button" class="tk-icon tk-upd-close" id="guncelleme-kapat" aria-label="Küçült" style="font-size:20px;line-height:1">×</button></div>
         <div class="tk-pills" role="group" aria-label="Güncelleme filtresi">
           <button type="button" class="tk-btn" data-filter="all" aria-pressed="true">Tümü</button>
           <button type="button" class="tk-btn" data-filter="done" aria-pressed="false">Yapılanlar</button>
@@ -331,6 +357,7 @@ html,body{margin:0;background:#F3EFE6}
           <button type="button" class="tk-btn" data-filter="plan" aria-pressed="false">Planlanan</button>
         </div>
         <div class="tk-wheel" id="cark" data-draw="wheel" data-source="updates" tabindex="0" role="listbox" aria-label="Güncellemeler: tekerlek, ok tuşları ya da sürükleyerek gez, Enter ile detayı aç"></div>
+        <button type="button" class="tk-more" id="guncelleme-tumu">Tümünü gör</button>
         <div class="tk-wheel-foot">
           <button type="button" class="tk-icon" data-step="-1" aria-label="Önceki güncelleme">▲</button>
           <span class="tk-muted">Tekerlek / sürükle · tıkla: detay</span>
@@ -628,6 +655,7 @@ html,body{margin:0;background:#F3EFE6}
   document.querySelectorAll("#detay-kapat").forEach(b => b.addEventListener("click", () => TK.requestClose(TK.closeDetail)));
 
   const grid = document.getElementById("panel");
+  const tkRoot = document.getElementById("tk");
   const CARD_DRAWS = {
     indirmeler: ["dl-spark", "dl-chart", "dl-week"],
     yorumlar: ["rv-dist", "rv-ver", "rv-list", "rv-filter-note"],
@@ -670,21 +698,53 @@ html,body{margin:0;background:#F3EFE6}
   TK.setOpen = setOpen;
   // Telefonda açılan kart/detay tam ekran gibi davranır; geri tuşu onu kapatır.
   TK.phone = () => matchMedia("(max-width: 799px)").matches;
+  // Her açılan ekran geçmişe bir adım ekler: liste → detay → geri → liste → geri.
+  TK.ys = [];
   TK.enter = function(){
     if (!TK.phone()) return;
-    if (!(history.state && history.state.tk)) { TK.backY = window.scrollY; history.pushState({tk: 1}, ""); }
+    TK.ys.push(window.scrollY);
+    history.pushState({tk: TK.ys.length}, "");
     window.scrollTo(0, 0);
   };
-  TK.leave = function(){ if (TK.phone()) window.scrollTo(0, TK.backY || 0); };
-  TK.requestClose = (fn) => { if (TK.phone() && history.state && history.state.tk) history.back(); else fn(); };
+  TK.leave = function(){ if (TK.ys.length) window.scrollTo(0, TK.ys.pop()); };
+  TK.requestClose = (fn) => { if (TK.ys.length && history.state && history.state.tk) history.back(); else fn(); };
+  // Telefonda güncellemeler: son 3 → dokununca büyür, hepsi görünür.
+  const upd = document.getElementById("guncellemeler");
+  TK.updatesOpen = () => upd.classList.contains("is-all");
+  TK.setUpdates = function(open){
+    if (open === TK.updatesOpen()) return;
+    const from = upd.getBoundingClientRect().top;
+    [upd, grid, tkRoot].forEach((n, i) => n.classList.toggle(i ? "has-updates" : "is-all", open));
+    if (open) TK.enter();
+    else {
+      if (TK.filter !== "all") { const b = document.querySelector('#tk [data-filter="all"]'); if (b) b.click(); }
+      TK.leave();
+    }
+    if (!TK.motion()) return;
+    const dy = from - upd.getBoundingClientRect().top;
+    upd.animate([{transform: `translateY(${dy}px)`}, {transform: "none"}], {duration: 380, easing: EASE});
+    if (open) [...upd.querySelectorAll(".tk-item:not(.is-last3):not(.is-plan)")].reverse().slice(0, 10).forEach((n, i) =>
+      n.animate([{opacity: 0, translate: "0 22px"}, {opacity: 1, translate: "0 0"}], {duration: 320, delay: 90 + i * 35, easing: EASE, fill: "backwards"}));
+    else grid.querySelectorAll("[data-card]").forEach(c => c.animate([{opacity: 0}, {opacity: 1}], {duration: 260, easing: "ease-out"}));
+  };
+  upd.addEventListener("click", (e) => {
+    if (!TK.phone() || TK.updatesOpen() || e.target.closest("#guncelleme-kapat, [data-filter]")) return;
+    TK.setUpdates(true);
+  });
+  document.getElementById("guncelleme-kapat").addEventListener("click", (e) => { e.stopPropagation(); TK.requestClose(() => TK.setUpdates(false)); });
   history.scrollRestoration = "manual";
   if (history.state && history.state.tk) history.replaceState(null, "");
   window.addEventListener("popstate", () => {
-    if (!document.getElementById("detay").hidden) TK.closeDetail();
-    else if (grid.classList.contains("has-open")) setOpen(null, false);
+    const want = (history.state && history.state.tk) || 0;
+    while (TK.ys.length > want) {
+      const n = TK.ys.length;
+      if (!document.getElementById("detay").hidden) TK.closeDetail();
+      else if (grid.classList.contains("has-open")) setOpen(null, false);
+      else if (TK.updatesOpen()) TK.setUpdates(false);
+      if (TK.ys.length === n) TK.ys.pop();
+    }
   });
   // Panelin boyu, sayfanın kaydırılması gerekmesin diye görünen alana eşitlenir.
-  const tkRoot = document.getElementById("tk");
   function fitHeight(){
     if (!tkRoot) return;
     const top = tkRoot.getBoundingClientRect().top + window.scrollY;
@@ -763,7 +823,7 @@ html,body{margin:0;background:#F3EFE6}
         else if (e.key === "ArrowUp" || e.key === "ArrowLeft") { e.preventDefault(); TK.step(-1); }
         else if (e.key === "Home") { e.preventDefault(); TK.step(-TK.active); }
         else if (e.key === "End") { e.preventDefault(); TK.step(TK.list.length); }
-        else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (TK.list.length) TK.openDetail(); }
+        else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (TK.phone() && !TK.updatesOpen()) TK.setUpdates(true); else if (TK.list.length) TK.openDetail(); }
       });
       let startY = null, moved = 0, base = 0;
       el.addEventListener("pointerdown", (e) => { startY = e.clientY; moved = 0; base = 0; el.classList.add("is-drag"); try { el.setPointerCapture(e.pointerId); } catch {} });
@@ -777,6 +837,7 @@ html,body{margin:0;background:#F3EFE6}
         if (startY === null) return;
         el.classList.remove("is-drag");
         const wasClick = moved < 6; startY = null;
+        if (TK.phone() && !TK.updatesOpen()) return; // kapalı listede dokunuş önce listeyi büyütür
         if (wasClick) {
           const item = document.elementFromPoint(e.clientX, e.clientY)?.closest?.(".tk-item");
           if (item && el.contains(item)) {
@@ -823,7 +884,9 @@ html,body{margin:0;background:#F3EFE6}
         n.select(".tk-item-sum").text(d.summary || "");
       });
       TK.wheelNodes = all.nodes(); TK.wheelH = h;
-      TK.wheelNodes.forEach((n, i) => { n.dataset.i = i; n.__k = null; });
+      const doneIdx = TK.list.map((r, i) => r.status === "Planlanan" ? -1 : i).filter(i => i >= 0);
+      const last3 = new Set((doneIdx.length ? doneIdx : TK.list.map((r, i) => i)).slice(-3));
+      TK.wheelNodes.forEach((n, i) => { n.dataset.i = i; n.__k = null; n.classList.toggle("is-last3", last3.has(i)); n.classList.toggle("is-plan", TK.list[i].status === "Planlanan"); });
       TK.placeWheel();
     }
   });

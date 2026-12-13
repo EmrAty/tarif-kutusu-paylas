@@ -33,8 +33,16 @@
 
   const login = document.getElementById("giris"), root = document.getElementById("dash-root"), err = document.getElementById("giris-hata");
   let started = false, lastLoad = 0, busy = false;
-  const show = () => { login.hidden = true; root.hidden = false; if (started) P.redraw(); else { started = true; P.start(); } };
-  const askKey = (text) => { login.hidden = false; root.hidden = true; err.textContent = text || ""; };
+  // Açılış: simge çizilir, bitince ve veri hazır olunca panel görünür.
+  const splash = document.getElementById("acilis");
+  const drawn = new Promise((r) => setTimeout(r, matchMedia("(prefers-reduced-motion: no-preference)").matches ? 1650 : 0));
+  const reveal = (then) => drawn.then(() => {
+    if (then) then();
+    if (splash.classList.contains("bitti")) return;
+    splash.classList.add("bitti"); setTimeout(() => splash.remove(), 500);
+  });
+  const show = () => { login.hidden = true; root.hidden = false; if (started) P.redraw(); else { started = true; reveal(() => P.start()); } };
+  const askKey = (text) => { login.hidden = false; root.hidden = true; err.textContent = text || ""; reveal(); };
 
   async function load() {
     const key = store.get(KEY);
