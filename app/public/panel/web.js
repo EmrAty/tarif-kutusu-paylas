@@ -39,6 +39,7 @@
   const reveal = (then) => drawn.then(() => {
     if (then) then();
     if (splash.classList.contains("bitti")) return;
+    document.documentElement.classList.remove("aciliyor");
     splash.classList.add("bitti"); setTimeout(() => splash.remove(), 500);
   });
   const show = () => { login.hidden = true; root.hidden = false; if (started) P.redraw(); else { started = true; reveal(() => P.start()); } };
