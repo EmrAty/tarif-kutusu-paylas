@@ -33,6 +33,7 @@ html.aciliyor,.aciliyor body{background:#244732}
 .giris input,.giris button{width:100%;max-width:320px;box-sizing:border-box;font:inherit;font-size:16px;padding:13px 16px;border-radius:14px;border:1px solid #E6DECD;background:#fff;color:inherit}
 .giris button{background:linear-gradient(135deg,#F0CF7E,#D9A842);border-color:#C9911F;color:#1E3129;font-weight:600}
 .kur{width:100%;box-sizing:border-box;margin:0 0 12px;padding:13px 16px;border-radius:16px;border:1px solid #C9911F;background:linear-gradient(135deg,#F0CF7E,#D9A842);color:#1E3129;font:600 15px var(--font-anthropic-sans);text-align:center}
+.uygulama{display:grid;gap:10px;cursor:default}.uygulama a{display:block;padding:12px;border-radius:12px;background:#244732;color:#F3EFE6;text-decoration:none}
 .giris p{margin:0;min-height:1.3em;font-size:14px;color:#F5C9B8}
 </style>
 <script src="/panel/d3.min.js"></script><script src="/panel/dash.js"></script>
@@ -346,6 +347,7 @@ html.aciliyor,.aciliyor body{background:#244732}
   </header>
 
   <button type="button" id="kur" class="kur" hidden>Ana ekrana ekle</button>
+  <div id="uygulama" class="kur uygulama" hidden><b>TK Panel uygulaması</b><a href="/panel/tk-panel.apk" download>1. Uygulamayı indir</a><a id="aktar" href="#">2. Girişi uygulamaya aktar</a></div>
   <div class="tk-body">
     <div class="tk-grid" id="panel">
 

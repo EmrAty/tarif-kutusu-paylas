@@ -24,7 +24,19 @@
   const kur = document.getElementById("kur");
   const installed = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
   let ask = null;
-  if (!installed) {
+  // Android'de ana ekran kısayolu yerine uygulama: kısayolun ilk ekranını Chrome çizer, değiştirilemez.
+  const ua = navigator.userAgent;
+  if (/Android/.test(ua)) {
+    if (!/; wv\)/.test(ua)) {
+      addEventListener("beforeinstallprompt", (e) => e.preventDefault());
+      document.getElementById("uygulama").hidden = false;
+      document.getElementById("aktar").addEventListener("click", (e) => {
+        e.preventDefault();
+        const k = store.get(KEY);
+        if (k) location.href = "intent://giris/#Intent;scheme=tkpanel;package=com.tarifkutusu.panel;S.k=" + encodeURIComponent(k) + ";end";
+      });
+    }
+  } else if (!installed) {
     addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); ask = e; kur.hidden = false; });
     addEventListener("appinstalled", () => { kur.hidden = true; });
     if (/iPhone|iPad/.test(navigator.userAgent)) { kur.hidden = false; kur.textContent = "Ana ekrana eklemek için: Paylaş → Ana Ekrana Ekle"; }
