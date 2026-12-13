@@ -10,25 +10,25 @@
   "theme_color": "#2F4A3D",
   "icons": [
     {
-      "src": "/panel/icon-192.png",
+      "src": "/panel/simge-192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/panel/icon-192.png",
+      "src": "/panel/simge-192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "maskable"
     },
     {
-      "src": "/panel/icon-512.png",
+      "src": "/panel/simge-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/panel/icon-512.png",
+      "src": "/panel/simge-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
