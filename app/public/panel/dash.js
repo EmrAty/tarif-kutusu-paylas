@@ -46,6 +46,7 @@
   P.redraw = () => { cache = {}; all(); };
   P.start = function () {
     ready = true; all();
+    if (window.TK && TK.intro) TK.intro();
     let t, w = innerWidth, h = innerHeight;
     addEventListener("resize", () => { clearTimeout(t); t = setTimeout(() => {
       if (w !== innerWidth || Math.abs(h - innerHeight) > 120) { w = innerWidth; h = innerHeight; all(); }

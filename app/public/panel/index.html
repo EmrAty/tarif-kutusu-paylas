@@ -2,7 +2,7 @@
 <html lang="tr"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#2F4A3D"><meta name="robots" content="noindex,nofollow">
-<title>Tarif Kutusu Paneli</title><link rel="icon" href="/icon-192.png"><link rel="apple-touch-icon" href="/icon-192.png"><link rel="manifest" href="/panel/manifest.json">
+<title>Tarif Kutusu Paneli</title><link rel="icon" href="/panel/icon-192.png"><link rel="apple-touch-icon" href="/panel/icon-180.png"><link rel="manifest" href="/panel/manifest.json">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="TK Panel">
 <style>
 html,body{margin:0;background:#F3EFE6}
@@ -17,11 +17,12 @@ html,body{margin:0;background:#F3EFE6}
 .giris h1{font:400 1.5rem Charter,Georgia,serif;margin:0;color:#1E3129}
 .giris input,.giris button{width:100%;max-width:320px;box-sizing:border-box;font:inherit;font-size:16px;padding:13px 16px;border-radius:14px;border:1px solid #E6DECD;background:#fff;color:inherit}
 .giris button{background:#2F4A3D;border-color:#2F4A3D;color:#F3EFE6;font-weight:600}
+.kur{width:100%;box-sizing:border-box;margin:0 0 12px;padding:13px 16px;border-radius:16px;border:1px solid #C9911F;background:linear-gradient(135deg,#F0CF7E,#D9A842);color:#1E3129;font:600 15px var(--font-anthropic-sans);text-align:center}
 .giris p{margin:0;min-height:1.3em;font-size:14px;color:#A23B2E}
 </style>
 <script src="/panel/d3.min.js"></script><script src="/panel/dash.js"></script>
 </head><body><form id="giris" class="giris" hidden>
-<img src="/icon-192.png" alt=""><h1>Tarif Kutusu Paneli</h1>
+<img src="/panel/icon-192.png" alt=""><h1>Tarif Kutusu Paneli</h1>
 <input id="giris-anahtar" type="password" autocomplete="current-password" aria-label="Panel anahtarı" placeholder="Panel anahtarı">
 <button type="submit">Giriş</button><p id="giris-hata" role="alert"></p>
 </form>
@@ -276,6 +277,12 @@ html,body{margin:0;background:#F3EFE6}
 .tk-spark{min-width:0}.tk-spark svg{display:block}
 /* ===== Telefon ===== */
 @media (max-width:799px){
+  .tk{overflow-x:clip;-webkit-tap-highlight-color:transparent}
+  @media (prefers-reduced-motion:no-preference){
+    .tk-card[data-card],.tk-item,.tk-btn,.tk-icon{transition:scale .14s ease-out!important}
+    .tk-card[data-card]:not(.is-open):active,.tk-item:active{scale:.975}
+    .tk-btn:active,.tk-icon:active{scale:.93}
+  }
   .tk{padding:calc(10px + env(safe-area-inset-top)) 12px calc(20px + env(safe-area-inset-bottom));min-height:100dvh}
   .tk-top{padding:14px 16px;margin-bottom:12px;gap:10px}
   .tk-logo{width:42px;height:42px}
@@ -288,7 +295,7 @@ html,body{margin:0;background:#F3EFE6}
   .tk-btn{padding:8px 14px;font-size:13px}
   .tk-h{flex-wrap:wrap}
   .tk-grid.has-open > .tk-updates{display:none}
-  .tk.has-detail > .tk-top,.tk.has-detail .tk-grid{display:none}
+  .tk.has-detail > .tk-top,.tk.has-detail > .kur,.tk.has-detail .tk-grid{display:none}
   .tk-detail{position:static;min-height:calc(100dvh - 34px)}
   .tk-detail-body{overflow:visible;padding:18px 16px}
   .tk-detail:not([hidden]){animation:none}
@@ -311,6 +318,7 @@ html,body{margin:0;background:#F3EFE6}
     <p class="tk-lede" data-read="" lang="tr"><b data-draw="lede-done" data-source="update_counts" data-field="done" data-row="0">—</b> güncelleme hayata geçti, <b data-draw="lede-test" data-source="update_counts" data-field="testing" data-row="0">—</b> tanesi telefonda test bekliyor, <b data-draw="lede-plan" data-source="update_counts" data-field="planned" data-row="0">—</b> fikir sırada. En son: <span data-draw="lede-last" data-source="updates">—</span>.</p>
   </header>
 
+  <button type="button" id="kur" class="kur" hidden>Ana ekrana ekle</button>
   <div class="tk-body">
     <div class="tk-grid" id="panel">
 
@@ -509,7 +517,24 @@ html,body{margin:0;background:#F3EFE6}
   // satırlar sırayla belirir. Sonraki yeniden çizimler (genişlik değişimi vb.) sessiz.
   TK.growIn = function(el){
     if (!el || !TK.motion() || performance.now() > TK.growUntil) return;
-    el.animate([{opacity: 0, transform: "translateY(10px)"}, {opacity: 1, transform: "none"}], {duration: 220, easing: "cubic-bezier(.2,.8,.2,1)"});
+    const ease = "cubic-bezier(.2,.8,.2,1)", svg = el.querySelector("svg");
+    if (!svg) { el.animate([{opacity: 0, transform: "translateY(12px)"}, {opacity: 1, transform: "none"}], {duration: 300, easing: ease}); return; }
+    // Grafik başına tek animasyon: çubuklu olanlar alttan yükselir, çizgiler soldan çizilir.
+    const bars = svg.querySelector("g > rect, svg > rect:not([style*='display: none'])");
+    svg.animate([{clipPath: bars ? "inset(100% 0 0 0)" : "inset(0 100% 0 0)"}, {clipPath: "inset(0 0 0 0)"}], {duration: 650, easing: ease});
+  };
+  const EASE = "cubic-bezier(.2,.8,.2,1)";
+  // Açılışta kartlar sırayla yükselerek gelir.
+  TK.intro = function(){
+    if (!TK.motion()) return;
+    const cards = [...document.querySelectorAll("#panel > .tk-card")].sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
+    [document.getElementById("baslik"), ...cards].forEach((c, i) =>
+      c.animate([{opacity: 0, transform: "translateY(26px)"}, {opacity: 1, transform: "none"}], {duration: 420, delay: i * 65, easing: EASE, fill: "backwards"}));
+    TK.growUntil = performance.now() + 100; TK.growIn(document.getElementById("indirme-egrisi")); TK.growUntil = 0;
+  };
+  // Telefonda sayfa geçişi: içeri girerken sağdan, geri dönerken soldan.
+  TK.slide = function(el, dir){
+    if (TK.motion() && TK.phone()) el.animate([{opacity: 0, transform: `translateX(${dir * 48}px)`}, {opacity: 1, transform: "none"}], {duration: 280, easing: EASE});
   };
 
   // Güncelleme listesi: filtreli, planlananlar en üstte, sonra en yeniden eskiye
@@ -539,12 +564,14 @@ html,body{margin:0;background:#F3EFE6}
     dash.draw("detail");
     document.getElementById("tk").classList.add("has-detail");
     TK.enter();
+    TK.slide(d, 1);
     const c = document.getElementById("detay-kapat"); if (c) c.focus({preventScroll:true});
   };
   TK.closeDetail = function(){
     const d = document.getElementById("detay"); d.hidden = true;
     document.getElementById("tk").classList.remove("has-detail");
     TK.leave();
+    TK.slide(document.getElementById("panel"), -1);
     const w = document.getElementById("cark"); if (w) w.focus({preventScroll:true});
   };
 
@@ -622,7 +649,9 @@ html,body{margin:0;background:#F3EFE6}
     });
     grid.classList.toggle("has-open", !!open);
     if (open) {
-      if (motion) card.animate([{opacity: .35, transform: "translateY(8px)"}, {opacity: 1, transform: "none"}], {duration: 180, easing: ease});
+      if (motion && !TK.phone()) card.animate([{opacity: .2, transform: "translateY(14px)"}, {opacity: 1, transform: "none"}], {duration: 240, easing: ease});
+      TK.slide(card, 1);
+      if (motion) card.querySelectorAll(".tk-stat").forEach((s, i) => s.animate([{opacity: 0, transform: "scale(.92)"}, {opacity: 1, transform: "none"}], {duration: 280, delay: 90 + i * 45, easing: ease, fill: "backwards"}));
       TK.enter();
       // Önce kart görünsün, grafikler bir sonraki karede çizilsin.
       requestAnimationFrame(() => setTimeout(() => {
@@ -632,7 +661,8 @@ html,body{margin:0;background:#F3EFE6}
         TK.growUntil = 0;
       }));
     } else {
-      if (motion) grid.querySelectorAll("[data-card]").forEach(c => c.animate([{opacity: 0}, {opacity: 1}], {duration: 140, easing: "ease-out"}));
+      if (motion && !TK.phone()) grid.querySelectorAll("[data-card]").forEach(c => c.animate([{opacity: 0}, {opacity: 1}], {duration: 160, easing: "ease-out"}));
+      TK.slide(grid, -1);
       if (prev && prev.id === "indirmeler") requestAnimationFrame(() => dash.draw("dl-spark"));
       TK.leave();
     }

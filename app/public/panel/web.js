@@ -20,6 +20,17 @@
     const c = body.content || {};
     P.live = toLive(body.stats); P.updates = c.updates || []; P.installs = c.installs || []; P.reviews = c.reviews || [];
   };
+  // Ana ekrana ekleme: Android'de tek dokunuş, iPhone'da kısa tarif.
+  const kur = document.getElementById("kur");
+  const installed = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+  let ask = null;
+  if (!installed) {
+    addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); ask = e; kur.hidden = false; });
+    addEventListener("appinstalled", () => { kur.hidden = true; });
+    if (/iPhone|iPad/.test(navigator.userAgent)) { kur.hidden = false; kur.textContent = "Ana ekrana eklemek için: Paylaş → Ana Ekrana Ekle"; }
+    kur.addEventListener("click", async () => { if (!ask) return; const a = ask; ask = null; kur.hidden = true; a.prompt(); await a.userChoice; });
+  }
+
   const login = document.getElementById("giris"), root = document.getElementById("dash-root"), err = document.getElementById("giris-hata");
   let started = false, lastLoad = 0, busy = false;
   const show = () => { login.hidden = true; root.hidden = false; if (started) P.redraw(); else { started = true; P.start(); } };
