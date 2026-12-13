@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo, useRef, useSyncExternalStore } from "react";
+import React, { useState, useEffect, useCallback, useMemo, useRef, useLayoutEffect, useSyncExternalStore } from "react";
 import { fetchAllTitles } from "./titleTranslation.js";
 import { createPortal } from "react-dom";
 import {
@@ -7403,6 +7403,10 @@ function FamiliesView({ isPlus, families, unverifiedFamilies = [], lockedFamilie
 // X, karartılmış alana dokunma, Android geri tuşu, Escape — hepsi App'teki
 // closeModal() ile aynı yoldan (çıkış animasyonu SCREEN_EXIT_MS).
 const PLUS_SHEET_IN_MS = 280;
+// Adım geçişi: eski adım kısa bir kayma ile söner, yenisi karşı yönden gelir;
+// bu sırada pencerenin yüksekliği de yumuşakça değişir.
+const PLUS_STEP_OUT_MS = 130;
+const PLUS_STEP_IN_MS = 260;
 
 // Plus avantaj kartındaki iki renkli ikonlar. Geometri Lucide'ın NotebookPen,
 // LockKeyhole ve Users ikonlarıyla aynı (24×24, yuvarlak uç/birleşim); parçalar
@@ -7456,7 +7460,7 @@ const PLUS_HERO_IMAGE = "/tarif-kutusu-plus-sef-sapkasi.png";
 const PLUS_HERO_ASPECT = 178 / 205;
 const PLUS_HERO_HAT_CENTER_SHIFT = "7.561%";
 
-function PlusDuoIcon({ name, size = 24, strokeWidth = 1.8 }) {
+function PlusDuoIcon({ name, size = 24, strokeWidth = 1.8, primary = COLORS.forest }) {
   const icon = PLUS_DUO_ICONS[name];
   const layer = (nodes, color) => (
     <g stroke={color} style={{ color }}>
@@ -7477,7 +7481,7 @@ function PlusDuoIcon({ name, size = 24, strokeWidth = 1.8 }) {
       aria-hidden="true"
       style={{ display: "block" }}
     >
-      {layer(icon.primary, COLORS.forest)}
+      {layer(icon.primary, primary)}
       {layer(icon.accent, COLORS.mustard)}
     </svg>
   );
@@ -7500,20 +7504,44 @@ function PlusModal({ closing, onClose, backRef, isPlus, plusInfo, uid, isGuest, 
   const ownPlan = plusInfo?.source === "own" ? plusInfo.plan : null;
   const [plan, setPlan] = useState(ownPlan || "individual");
   const [step, setStep] = useState(ownPlan === "family" ? "seats" : "type");
-  const goToStep = (next) => {
-    setStep(next);
-    if (contentRef.current) contentRef.current.scrollTop = 0;
-    // Dokunulan düğme ekrandan kalkıyor; odak diyalogda kalsın.
-    sheetRef.current?.focus({ preventScroll: true });
+  const [phase, setPhase] = useState(""); // "", "out-fwd", "out-back", "in-fwd", "in-back"
+  const [buying, setBuying] = useState(false);
+  const stepRef = useRef(null);
+  const stepTimerRef = useRef(null);
+  const fromHeightRef = useRef(null);
+  useEffect(() => () => clearTimeout(stepTimerRef.current), []);
+  const goToStep = (next, direction = "fwd") => {
+    if (stepTimerRef.current || buying) return; // geçiş ya da satın alma sürüyor
+    setPhase(`out-${direction}`);
+    stepTimerRef.current = setTimeout(() => {
+      stepTimerRef.current = null;
+      fromHeightRef.current = stepRef.current?.offsetHeight ?? null;
+      setStep(next);
+      setPhase(`in-${direction}`);
+      if (contentRef.current) contentRef.current.scrollTop = 0;
+      // Dokunulan düğme ekrandan kalkıyor; odak diyalogda kalsın.
+      sheetRef.current?.focus({ preventScroll: true });
+    }, PLUS_STEP_OUT_MS);
   };
+  useLayoutEffect(() => {
+    const el = stepRef.current;
+    const from = fromHeightRef.current;
+    fromHeightRef.current = null;
+    if (!el || from == null || !el.animate || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return undefined;
+    const animation = el.animate([{ height: `${from}px` }, { height: `${el.offsetHeight}px` }], {
+      duration: PLUS_STEP_IN_MS,
+      easing: "cubic-bezier(0.22, 0.8, 0.24, 1)",
+    });
+    return () => animation.cancel();
+  }, [step]);
   const stepBack = previousStep(step, plan);
   useEffect(() => {
     if (!backRef) return undefined;
-    backRef.current = stepBack ? () => goToStep(stepBack) : null;
+    backRef.current = stepBack ? () => goToStep(stepBack, "back") : null;
     return () => {
       backRef.current = null;
     };
-  }, [backRef, stepBack]);
+  }, [backRef, stepBack, buying]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Arka plan kaymasın; açılınca odak X'e gelsin; Escape (web) kapatır.
   useEffect(() => {
@@ -7635,7 +7663,27 @@ function PlusModal({ closing, onClose, backRef, isPlus, plusInfo, uid, isGuest, 
         .plus-backdrop-exit { animation: plusBackdropOut ${SCREEN_EXIT_MS}ms ease-in both; }
         .plus-sheet-enter { animation: plusSheetIn ${PLUS_SHEET_IN_MS}ms cubic-bezier(0.22, 0.8, 0.24, 1) both; }
         .plus-sheet-exit { animation: plusSheetOut ${SCREEN_EXIT_MS}ms ease-in both; }
+        @keyframes plusStepInFwd { from { opacity: 0; transform: translateX(36px); } to { opacity: 1; transform: none; } }
+        @keyframes plusStepInBack { from { opacity: 0; transform: translateX(-36px); } to { opacity: 1; transform: none; } }
+        @keyframes plusStepOutFwd { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateX(-28px); } }
+        @keyframes plusStepOutBack { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateX(28px); } }
+        @keyframes plusFade { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+        @keyframes plusPop { 0% { opacity: 0.3; transform: scale(0.8); } 60% { opacity: 1; transform: scale(1.07); } 100% { transform: scale(1); } }
+        .plus-step-in-fwd { animation: plusStepInFwd ${PLUS_STEP_IN_MS}ms cubic-bezier(0.22, 0.8, 0.24, 1) both; }
+        .plus-step-in-back { animation: plusStepInBack ${PLUS_STEP_IN_MS}ms cubic-bezier(0.22, 0.8, 0.24, 1) both; }
+        .plus-step-out-fwd { animation: plusStepOutFwd ${PLUS_STEP_OUT_MS}ms ease-in both; pointer-events: none; }
+        .plus-step-out-back { animation: plusStepOutBack ${PLUS_STEP_OUT_MS}ms ease-in both; pointer-events: none; }
+        .plus-fade { animation: plusFade 220ms ease-out both; }
+        .plus-pop { animation: plusPop 220ms ease-out both; }
+        .plus-seat { transition: background 200ms ease, color 200ms ease, box-shadow 200ms ease, transform 200ms ease; }
+        .plus-plan-btn { transition: background 180ms ease, box-shadow 180ms ease, transform 120ms ease; }
+        .plus-cta { transition: opacity 180ms ease, transform 120ms ease; }
+        .plus-plan-btn:active:not(:disabled), .plus-cta:active:not(:disabled) { transform: scale(0.97); }
+        .plus-scroll { scrollbar-width: none; }
+        .plus-scroll::-webkit-scrollbar { display: none; }
         @media (prefers-reduced-motion: reduce) {
+          .plus-step-in-fwd, .plus-step-in-back, .plus-step-out-fwd, .plus-step-out-back, .plus-fade, .plus-pop { animation: none; }
+          .plus-seat, .plus-plan-btn, .plus-cta { transition: none; }
           .plus-backdrop-enter, .plus-backdrop-exit, .plus-sheet-enter, .plus-sheet-exit { animation: none; }
         }
         .plus-plan-btn:focus-visible, .plus-close-btn:focus-visible, .plus-cta:focus-visible { outline: 2px solid ${COLORS.forest}; outline-offset: 2px; }
@@ -7683,7 +7731,9 @@ function PlusModal({ closing, onClose, backRef, isPlus, plusInfo, uid, isGuest, 
           onPointerUp={(e) => endDrag(e, false)}
           onPointerCancel={(e) => endDrag(e, true)}
           style={{
-            alignSelf: "center",
+            position: "absolute",
+            top: 0,
+            left: "calc(50% - 60px)",
             width: "120px",
             height: "32px",
             display: "flex",
@@ -7692,11 +7742,40 @@ function PlusModal({ closing, onClose, backRef, isPlus, plusInfo, uid, isGuest, 
             flexShrink: 0,
             touchAction: "none",
             cursor: "grab",
-            zIndex: 1,
+            zIndex: 2,
           }}
         >
-          <span style={{ width: "44px", height: "5px", borderRadius: "9999px", background: COLORS.line }} />
+          <span style={{ width: "44px", height: "5px", borderRadius: "9999px", background: step === "type" ? "rgba(248,245,236,0.45)" : COLORS.line, transition: "background 200ms ease" }} />
         </div>
+        {/* Geri: sol üstte yalnızca ok (ilk adımda yok). */}
+        {stepBack && (
+          <button
+            onClick={() => goToStep(stepBack, "back")}
+            disabled={buying}
+            aria-label={t("common.back")}
+            className="plus-close-btn plus-fade"
+            style={{
+              position: "absolute",
+              top: "16px",
+              left: "10px",
+              width: "44px",
+              height: "44px",
+              padding: 0,
+              border: "none",
+              borderRadius: "9999px",
+              background: "transparent",
+              color: COLORS.forestDark,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              cursor: buying ? "default" : "pointer",
+              opacity: buying ? 0.4 : 1,
+              zIndex: 2,
+            }}
+          >
+            <ArrowLeft size={22} />
+          </button>
+        )}
         {/* Görünen yalnızca X; 44×44 px dokunma alanı korunuyor. */}
         <button
           onClick={onClose}
@@ -7704,7 +7783,7 @@ function PlusModal({ closing, onClose, backRef, isPlus, plusInfo, uid, isGuest, 
           className="plus-close-btn"
           style={{
             position: "absolute",
-            top: "10px",
+            top: "16px",
             right: "10px",
             width: "44px",
             height: "44px",
@@ -7713,7 +7792,8 @@ function PlusModal({ closing, onClose, backRef, isPlus, plusInfo, uid, isGuest, 
             borderRadius: "9999px",
             background: "transparent",
             boxShadow: "none",
-            color: COLORS.forestDark,
+            color: step === "type" ? "#F8F5EC" : COLORS.forestDark,
+            transition: "color 200ms ease",
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
@@ -7721,7 +7801,10 @@ function PlusModal({ closing, onClose, backRef, isPlus, plusInfo, uid, isGuest, 
             zIndex: 2,
           }}
         >
-          <X size={22} />
+          {/* Küçük ekranda içerik X'in altına kayabilir; koyu zemin okunur tutar. */}
+          <span style={{ width: "34px", height: "34px", borderRadius: "9999px", display: "flex", alignItems: "center", justifyContent: "center", background: step === "type" ? "rgba(20,32,26,0.45)" : "transparent", transition: "background 200ms ease" }}>
+            <X size={20} />
+          </span>
         </button>
 
         {/* Alt boşluk içeriğe veriliyor (sheet'in kendisine değil): krem zemin
@@ -7729,74 +7812,52 @@ function PlusModal({ closing, onClose, backRef, isPlus, plusInfo, uid, isGuest, 
             Geniş ekranlarda içerik sütunu ortada, sheet yine kenardan kenara. */}
         <div
           ref={contentRef}
+          className="plus-scroll"
           style={{
             overflowY: "auto",
+            overflowX: "hidden",
             overscrollBehavior: "contain",
-            // Kaydırma çubuğu yer kaplayan ortamlarda (masaüstü) içerik sola
-            // kaymasın: iki yanda eşit boşluk ayrılır. Android'de çubuk üstte
-            // durduğu için etkisi yok.
-            scrollbarGutter: "stable both-edges",
-            padding: "4px 22px calc(20px + env(safe-area-inset-bottom, 0px))",
+            paddingBottom: "calc(20px + env(safe-area-inset-bottom, 0px))",
             textAlign: "center",
           }}
         >
-          {/* Tek merkez ekseni: içerik sütunu flex column + center; X absolute
-              olduğu için akışı/ortalamayı etkilemiyor. */}
-          <div style={{ maxWidth: "520px", margin: "0 auto", display: "flex", flexDirection: "column", alignItems: "stretch" }}>
+          {/* PlusPlans adım değişince yeniden kurulmaz (seçilen kişi sayısı ve
+              yüklenen fiyatlar korunur); yalnızca sınıf değişip animasyon oynar. */}
+          <div ref={stepRef} className={phase ? `plus-step-${phase}` : undefined}>
           {step !== "type" && (
-            <h2 id="plus-modal-title" style={{ fontFamily: SERIF, fontSize: "24px", lineHeight: 1.2, fontWeight: 700, color: COLORS.forestDark, margin: "14px 36px 18px", textAlign: "center" }}>
+            <h2 id="plus-modal-title" style={{ fontFamily: SERIF, fontSize: "24px", lineHeight: 1.2, fontWeight: 700, color: COLORS.forestDark, margin: 0, padding: "26px 60px 20px", textAlign: "center" }}>
               {t(step === "seats" ? "plusModal.stepSeats" : "plusModal.stepPrice")}
             </h2>
           )}
           {step === "type" && (
-          <>
-          {/* Üst ikon: PNG en-boy oranı korunarak 88 px genişlikte, margin auto ile
-              ortada; translateX ile şapka gövdesinin merkezi tam ortaya alınıyor. */}
-          <div aria-hidden="true" style={{ width: "88px", margin: "8px auto 12px", flexShrink: 0 }}>
-            <img
-              src={PLUS_HERO_IMAGE}
-              alt=""
-              width={88}
-              height={Math.round(88 * PLUS_HERO_ASPECT)}
-              draggable={false}
-              style={{ display: "block", width: "100%", height: "auto", transform: `translateX(${PLUS_HERO_HAT_CENTER_SHIFT})` }}
-            />
-          </div>
-          <h2 id="plus-modal-title" style={{ fontFamily: SERIF, fontSize: "28px", lineHeight: 1.15, fontWeight: 700, color: COLORS.forestDark, margin: "0 0 10px", textAlign: "center" }}>
-            {t("plusModal.title")}
-          </h2>
-          <p style={{ fontSize: "15px", lineHeight: 1.45, color: COLORS.ink, margin: "0 auto 20px", maxWidth: "340px", textAlign: "center" }}>{t("plusModal.subtitle")}</p>
-
-          {/* Avantajlar: sabit 32 px ikon sütunu + esnek metin sütunu (grid).
-              Bütün ikonlar aynı dikey eksende, metinler aynı x'ten başlıyor; satır
-              iki satıra düşerse ikon metin bloğunun dikey ortasında kalıyor. */}
-          <ul
-            style={{
-              listStyle: "none",
-              margin: "0 0 16px",
-              padding: "16px 20px",
-              border: `1px solid ${COLORS.line}`,
-              borderRadius: "16px",
-              display: "grid",
-              gridTemplateColumns: "32px minmax(0, 1fr)",
-              columnGap: "14px",
-              rowGap: "14px",
-              alignItems: "center",
-              textAlign: "left",
-            }}
-          >
-            {benefits.map(({ icon, text }) => (
-              <li key={text} style={{ display: "contents" }}>
-                <span aria-hidden="true" style={{ width: "32px", height: "32px", display: "flex", alignItems: "center", justifyContent: "center" }}>
-                  <PlusDuoIcon name={icon} size={24} strokeWidth={1.8} />
-                </span>
-                <span style={{ fontSize: "15px", lineHeight: 1.35, color: COLORS.ink }}>{text}</span>
-              </li>
-            ))}
-          </ul>
-          </>
+            <div style={{ background: `linear-gradient(165deg, ${COLORS.forest}, ${COLORS.forestDark})`, color: "#F8F5EC", padding: "38px 22px 22px", marginBottom: "22px" }}>
+              <div style={{ maxWidth: "520px", margin: "0 auto" }}>
+                {/* PNG en-boy oranı korunur; translateX şapka gövdesini tam ortaya alır. */}
+                <img
+                  src={PLUS_HERO_IMAGE}
+                  alt=""
+                  width={84}
+                  height={Math.round(84 * PLUS_HERO_ASPECT)}
+                  draggable={false}
+                  style={{ display: "block", margin: "0 auto 12px", transform: `translateX(${PLUS_HERO_HAT_CENTER_SHIFT})` }}
+                />
+                <h2 id="plus-modal-title" style={{ fontFamily: SERIF, fontSize: "28px", lineHeight: 1.18, fontWeight: 700, color: "#F8F5EC", margin: "0 auto 22px", maxWidth: "320px", textWrap: "balance" }}>
+                  {t("plusModal.title")}
+                </h2>
+                <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: "8px" }}>
+                  {benefits.map(({ icon, text }) => (
+                    <li key={icon} style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "8px", fontSize: "13px", lineHeight: 1.35, fontWeight: 600 }}>
+                      <span aria-hidden="true" style={{ width: "46px", height: "46px", borderRadius: "15px", background: "rgba(248,245,236,0.1)", display: "flex", alignItems: "center", justifyContent: "center" }}>
+                        <PlusDuoIcon name={icon} size={24} strokeWidth={1.8} primary="#F8F5EC" />
+                      </span>
+                      {text}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
           )}
-
+          <div style={{ maxWidth: "520px", margin: "0 auto", padding: "0 22px", display: "flex", flexDirection: "column", alignItems: "stretch" }}>
           <PlusPlans
             colors={COLORS}
             step={step}
@@ -7810,6 +7871,7 @@ function PlusModal({ closing, onClose, backRef, isPlus, plusInfo, uid, isGuest, 
             onSync={onSync}
             onPurchased={onPurchased}
             onOpenAccount={onOpenAccount}
+            onBusyChange={setBuying}
           />
           {step === "type" && billingAvailability() === "ready" && (
             <a href={PROMO_REDEEM_URL} target="_blank" rel="noopener noreferrer" style={{ ...linkButton, color: COLORS.mustardDark }}>
@@ -7817,11 +7879,13 @@ function PlusModal({ closing, onClose, backRef, isPlus, plusInfo, uid, isGuest, 
             </a>
           )}
           {/* Yalnızca sunucu test modunda (PLUS_TEST_MODE); production'da görünmez. */}
-          {plusInfo?.testMode && (
+          {step === "type" && plusInfo?.testMode && (
             <button onClick={handleTestToggle} disabled={testBusy} style={{ ...linkButton, color: COLORS.inkSoft }}>
               {t(isPlus ? "plusModal.testOff" : "plusModal.testOn")}
             </button>
           )}
+          </div>
+          </div>
 
           <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: "10px", marginTop: "12px", fontSize: "13px" }}>
             <a href={PRIVACY_POLICY_URL} target="_blank" rel="noopener noreferrer" style={{ color: COLORS.ink, textDecoration: "none", padding: "6px 2px" }}>
@@ -7831,7 +7895,6 @@ function PlusModal({ closing, onClose, backRef, isPlus, plusInfo, uid, isGuest, 
             <a href={TERMS_URL} target="_blank" rel="noopener noreferrer" style={{ color: COLORS.ink, textDecoration: "none", padding: "6px 2px" }}>
               {t("plusModal.terms")}
             </a>
-          </div>
           </div>
         </div>
       </div>

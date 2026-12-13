@@ -5,7 +5,7 @@
 // Fiyatlar Google Play'den okunur; Play'e ulaşılamayan ortamda (web, eski
 // uygulama) liste fiyatı bilgi için gösterilir ve satın alma kapalıdır.
 import React, { useEffect, useState, useCallback } from "react";
-import { Loader2, Minus, Plus as PlusIcon, User, Users, ChevronRight, ChevronLeft } from "lucide-react";
+import { Loader2, Minus, Plus as PlusIcon, User } from "lucide-react";
 import { useLanguage } from "./i18n.jsx";
 import { PERIODS, MIN_FAMILY_SEATS, MAX_FAMILY_SEATS } from "../shared/plans.js";
 import { billingAvailability, loadPlanProducts, purchasePlan, restorePlan, manageSubscriptionUrl, PLAY_STORE_URL } from "./billing.js";
@@ -20,7 +20,7 @@ export function previousStep(step, plan) {
 // plusInfo: /api/profile yanıtındaki `plus` (null = henüz bilinmiyor).
 // onSync(): sunucuya "RevenueCat'ten yeniden oku" der, { isPlus, plus } döner.
 // onPurchased(plus): satın alma / geri yükleme sunucuda doğrulandı.
-export default function PlusPlans({ colors, step, onStep, plan, onPlan, plusInfo, uid, isGuest, familyMemberCount = 0, onSync, onPurchased, onOpenAccount }) {
+export default function PlusPlans({ colors, step, onStep, plan, onPlan, plusInfo, uid, isGuest, familyMemberCount = 0, onSync, onPurchased, onOpenAccount, onBusyChange }) {
   const { t, language } = useLanguage();
   const own = plusInfo?.source === "own" ? plusInfo : null;
   const [seats, setSeats] = useState(own?.plan === "family" ? own.seats : 4);
@@ -70,6 +70,7 @@ export default function PlusPlans({ colors, step, onStep, plan, onPlan, plusInfo
   const run = async (action) => {
     setMessage(null);
     setBusy(true);
+    onBusyChange?.(true);
     try {
       await action();
     } catch (e) {
@@ -77,6 +78,7 @@ export default function PlusPlans({ colors, step, onStep, plan, onPlan, plusInfo
       if (kind !== "cancelled") setMessage({ kind: kind === "pending" ? "info" : "error", text: t(`plusModal.error.${kind}`) });
     } finally {
       setBusy(false);
+      onBusyChange?.(false);
     }
   };
 
@@ -226,7 +228,8 @@ export default function PlusPlans({ colors, step, onStep, plan, onPlan, plusInfo
     gap: "14px",
     textAlign: "left",
     borderRadius: "18px",
-    border: selected ? `2px solid ${colors.mustard}` : `1px solid ${colors.line}`,
+    border: "none",
+    boxShadow: selected ? `inset 0 0 0 2px ${colors.mustard}` : `inset 0 0 0 1px ${colors.line}`,
     background: selected ? "#F6ECD4" : colors.panel,
     color: colors.forestDark,
     cursor: "pointer",
@@ -239,12 +242,6 @@ export default function PlusPlans({ colors, step, onStep, plan, onPlan, plusInfo
       {own?.alsoCovered && <p style={box}>{t("plusModal.alsoCovered")}</p>}
       {plusInfo?.source === "family" && <p style={box}>{t("plusModal.coveredByFamily")}</p>}
     </>
-  );
-  const back = previousStep(step, plan);
-  const backButton = back && (
-    <button onClick={() => onStep(back)} disabled={busy} style={{ ...link, display: "inline-flex", alignItems: "center", gap: "4px", textDecoration: "none", color: colors.inkSoft, marginTop: "6px" }}>
-      <ChevronLeft size={18} /> {t("common.back")}
-    </button>
   );
   const manageLinks = (
     <>
@@ -261,41 +258,64 @@ export default function PlusPlans({ colors, step, onStep, plan, onPlan, plusInfo
     </>
   );
   const messageBox = message && (
-    <p role="status" style={{ ...box, margin: "12px 0 0", ...(message.kind === "error" ? { background: "#F5E4E0", color: colors.danger } : {}) }}>
+    <p key={message.text} className="plus-fade" role="status" style={{ ...box, margin: "12px 0 0", ...(message.kind === "error" ? { background: "#F5E4E0", color: colors.danger } : {}) }}>
       {message.text}
     </p>
   );
 
   // ---------- 1. adım: kimin için? ----------
   if (step === "type") {
+    const person = (key, size, offset, filled) => (
+      <span
+        key={key}
+        style={{
+          width: `${size}px`,
+          height: `${size}px`,
+          marginLeft: offset ? "-12px" : 0,
+          borderRadius: "9999px",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          boxSizing: "border-box",
+          border: `2px solid ${colors.panel}`,
+          background: filled ? colors.mustard : colors.forest,
+          color: filled ? colors.forestDark : "#F8F5EC",
+        }}
+      >
+        <User size={Math.round(size * 0.5)} strokeWidth={2.2} />
+      </span>
+    );
     const types = [
-      { key: "individual", icon: User, title: t("plusModal.individual"), text: t("plusModal.individualNote"), next: "price" },
-      { key: "family", icon: Users, title: t("plusModal.family"), text: t("plusModal.familyNote"), next: "seats" },
+      { key: "individual", title: t("plusModal.individual"), text: t("plusModal.individualShort"), next: "price", art: [person("a", 48, false, true)] },
+      { key: "family", title: t("plusModal.family"), text: t("plusModal.familyShort"), next: "seats", art: [person("a", 48, false, true), person("b", 48, true), person("c", 48, true)] },
     ];
     return (
       <div style={{ display: "flex", flexDirection: "column", alignItems: "stretch" }}>
         {status}
-        <h3 style={{ fontSize: "17px", fontWeight: 700, color: colors.forestDark, margin: "0 0 12px" }}>{t("plusModal.stepType")}</h3>
-        {types.map(({ key, icon: Icon, title, text, next }) => (
-          <button
-            key={key}
-            className="plus-plan-btn"
-            disabled={busy}
-            onClick={() => {
-              setMessage(null);
-              onPlan(key);
-              onStep(next);
-            }}
-            style={choice(own?.plan === key)}
-          >
-            <Icon size={26} color={colors.forest} style={{ flexShrink: 0 }} aria-hidden="true" />
-            <span style={{ flex: 1, minWidth: 0 }}>
-              <span style={{ display: "block", fontSize: "18px", fontWeight: 700 }}>{title}</span>
-              <span style={{ display: "block", fontSize: "13px", lineHeight: 1.4, color: colors.inkSoft, marginTop: "2px" }}>{text}</span>
-            </span>
-            <ChevronRight size={20} color={colors.inkSoft} style={{ flexShrink: 0 }} aria-hidden="true" />
-          </button>
-        ))}
+        <h3 style={{ fontSize: "18px", fontWeight: 700, color: colors.forestDark, margin: "0 0 14px" }}>{t("plusModal.stepType")}</h3>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px", marginBottom: "14px" }}>
+          {types.map(({ key, title, text, next, art }) => (
+            <button
+              key={key}
+              className="plus-plan-btn"
+              disabled={busy}
+              onClick={() => {
+                setMessage(null);
+                onPlan(key);
+                onStep(next);
+              }}
+              style={{ ...choice(own?.plan === key), flexDirection: "column", justifyContent: "flex-start", gap: "12px", textAlign: "center", padding: "20px 10px 18px", marginBottom: 0, borderRadius: "22px" }}
+            >
+              <span aria-hidden="true" style={{ display: "flex", justifyContent: "center" }}>
+                {art}
+              </span>
+              <span>
+                <span style={{ display: "block", fontSize: "19px", fontWeight: 700 }}>{title}</span>
+                <span style={{ display: "block", fontSize: "13px", lineHeight: 1.4, color: colors.inkSoft, marginTop: "3px" }}>{text}</span>
+              </span>
+            </button>
+          ))}
+        </div>
         {messageBox}
         {manageLinks}
       </div>
@@ -307,6 +327,31 @@ export default function PlusPlans({ colors, step, onStep, plan, onPlan, plusInfo
     return (
       <div style={{ display: "flex", flexDirection: "column", alignItems: "stretch" }}>
         {status}
+        <div aria-hidden="true" style={{ display: "flex", justifyContent: "center", gap: "8px", margin: "0 0 16px" }}>
+          {Array.from({ length: MAX_FAMILY_SEATS }, (_, i) => {
+            const on = i < seats;
+            return (
+              <span
+                key={i}
+                className="plus-seat"
+                style={{
+                  width: "40px",
+                  height: "40px",
+                  borderRadius: "9999px",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  background: on ? (i === 0 ? colors.mustard : colors.forest) : "transparent",
+                  color: on ? (i === 0 ? colors.forestDark : "#F8F5EC") : colors.line,
+                  boxShadow: on ? "none" : `inset 0 0 0 1.5px ${colors.line}`,
+                  transform: on ? "scale(1)" : "scale(0.86)",
+                }}
+              >
+                <User size={20} strokeWidth={2.2} />
+              </span>
+            );
+          })}
+        </div>
         <div
           role="group"
           aria-label={t("plusModal.seatsLabel")}
@@ -316,13 +361,15 @@ export default function PlusPlans({ colors, step, onStep, plan, onPlan, plusInfo
             <Minus size={20} />
           </button>
           <span aria-live="polite" style={{ minWidth: "104px", fontSize: "28px", fontWeight: 800, color: colors.forestDark }}>
-            {t("plusModal.people", { count: seats })}
+            <span key={seats} className="plus-pop" style={{ display: "inline-block" }}>
+              {t("plusModal.people", { count: seats })}
+            </span>
           </span>
           <button aria-label={t("plusModal.more")} disabled={seats >= MAX_FAMILY_SEATS} onClick={() => setSeats((n) => Math.min(MAX_FAMILY_SEATS, n + 1))} style={stepper(seats >= MAX_FAMILY_SEATS)}>
             <PlusIcon size={20} />
           </button>
         </div>
-        <p style={note}>{t("plusModal.seatsNote", { max: MAX_FAMILY_SEATS })}</p>
+        <p style={{ ...note, margin: "4px 0 16px" }}>{t("plusModal.familyNote")}</p>
         <button
           className="plus-cta"
           onClick={() => {
@@ -333,7 +380,6 @@ export default function PlusPlans({ colors, step, onStep, plan, onPlan, plusInfo
         >
           {t("plusModal.seePrices")}
         </button>
-        {backButton}
       </div>
     );
   }
@@ -342,6 +388,7 @@ export default function PlusPlans({ colors, step, onStep, plan, onPlan, plusInfo
   return (
     <div style={{ display: "flex", flexDirection: "column", alignItems: "stretch" }}>
       {status}
+      {plan === "individual" && <p style={{ ...note, margin: "-6px 0 16px" }}>{t("plusModal.individualNote")}</p>}
       <div role="radiogroup" aria-label={t("plusModal.planLabel")}>
         {PERIODS.map((key) => {
           const selected = period === key;
@@ -361,7 +408,7 @@ export default function PlusPlans({ colors, step, onStep, plan, onPlan, plusInfo
             >
               <span
                 aria-hidden="true"
-                style={{ width: "20px", height: "20px", boxSizing: "border-box", borderRadius: "9999px", flexShrink: 0, border: selected ? `6px solid ${colors.forest}` : `2px solid ${colors.line}`, background: colors.panel }}
+                style={{ width: "20px", height: "20px", boxSizing: "border-box", borderRadius: "9999px", flexShrink: 0, boxShadow: selected ? `inset 0 0 0 6px ${colors.forest}` : `inset 0 0 0 2px ${colors.line}`, background: colors.panel, transition: "box-shadow 180ms ease" }}
               />
               <span style={{ flex: 1, minWidth: 0 }}>
                 <span style={{ display: "block", fontSize: "17px", fontWeight: 700 }}>{t(`plusModal.${key}`)}</span>
@@ -381,9 +428,9 @@ export default function PlusPlans({ colors, step, onStep, plan, onPlan, plusInfo
         })}
       </div>
 
-      {trial > 0 && <p style={{ ...note, color: colors.ink }}>{t("plusModal.trialNote", { days: trial, price: `${price} ${suffix}` })}</p>}
+      {trial > 0 && <p className="plus-fade" style={{ ...note, color: colors.ink }}>{t("plusModal.trialNote", { days: trial, price: `${price} ${suffix}` })}</p>}
       {change && !current && (
-        <p style={note}>
+        <p key={`${period}:${change.replacementMode}`} className="plus-fade" style={note}>
           {change.replacementMode === "DEFERRED" ? t("plusModal.changeLater", { date: date(own.expiresAt) }) : t("plusModal.changeNow")}
           {own.plan === "family" && familyMemberCount > selection.seats
             ? ` ${t("plusModal.tooManyMembers", { count: familyMemberCount, seats: selection.seats })}`
@@ -399,7 +446,6 @@ export default function PlusPlans({ colors, step, onStep, plan, onPlan, plusInfo
         </button>
       )}
       <p style={{ ...note, margin: "10px 0 0", fontSize: "12px" }}>{t("plusModal.renewNote")}</p>
-      {backButton}
     </div>
   );
 }
