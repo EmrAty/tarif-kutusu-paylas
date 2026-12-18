@@ -28,6 +28,7 @@ public class MainActivity extends BridgeActivity {
         super.onCreate(savedInstanceState);
 
         showSplashOverlay();
+        fadeOutSystemSplash();
 
         // Android 13+ (API 33) sistem bildirimleri göstermek için elle onay
         // istiyor - aile bildirimi ("canı çekti") özelliği bunsuz sessizce
@@ -55,6 +56,14 @@ public class MainActivity extends BridgeActivity {
             new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         );
         new Handler(Looper.getMainLooper()).postDelayed(this::hideSplashOverlay, SPLASH_TIMEOUT_MS);
+    }
+
+    /** Android 12+ düz yeşil sistem ekranı bir anda kesilmesin, altındaki görsele yumuşak geçsin. */
+    private void fadeOutSystemSplash() {
+        if (Build.VERSION.SDK_INT < 31) return;
+        getSplashScreen().setOnExitAnimationListener(view ->
+            view.animate().alpha(0f).setDuration(220).withEndAction(view::remove).start()
+        );
     }
 
     void hideSplashOverlay() {

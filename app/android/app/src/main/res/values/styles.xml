@@ -36,12 +36,13 @@
     <!--
         Açılış ekranı. Android 12+ (ve androidx core-splashscreen ile daha eskiler)
         tam ekran bir görsel değil, yalnızca bir arka plan rengi + ortada bir ikon
-        gösteriyor - bu yüzden @drawable/splash burada kullanılamıyor. Marka görünümü
-        koyu yeşil zemin + ortada (dairesel maskelenen) altın ikonla kuruluyor.
+        gösteriyor - bu yüzden @drawable/splash burada kullanılamıyor. İkon bilerek boş:
+        küçük tencere önce görünüp sonra tam ekran görseldeki büyüğüne sıçrıyordu.
+        Sistem ekranı düz yeşil, MainActivity#showSplashOverlay görseli onun altından belirir.
     -->
     <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">@color/splashBackground</item>
-        <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_maskable</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_empty</item>
         <item name="postSplashScreenTheme">@style/AppTheme.NoActionBar</item>
         <item name="android:windowBackground">@color/splashBackground</item>
     </style>
