@@ -3,6 +3,7 @@ import crypto from "node:crypto";
 import { getPlusDetails, updateProfile } from "./_lib/profile.js";
 import { syncSubscription, assertSyncAllowed, webhookUserIds, plusTestMode } from "./_lib/subscription.js";
 import { adminStatsHandler } from "./_lib/adminStats.js";
+import { adminPanelHandler } from "./_lib/adminPanel.js";
 
 // GET                                  Plus durumu (bkz. _lib/subscription.js)
 // POST { action: "syncSubscription" }  satın alma / geri yükleme sonrası: sunucu
@@ -49,6 +50,7 @@ export default async function handler(req, res) {
   // Yönetim paneli istatistikleri (ADMIN_STATS_KEY ile; kullanıcı token'ı burada geçmez).
   if (req.query?.admin === "stats") return adminStatsHandler(req, res);
   if (req.query?.billing === "webhook") return webhookHandler(req, res);
+  if (req.query?.admin === "panel") return adminPanelHandler(req, res);
   let user;
   try {
     user = await requireUser(req);

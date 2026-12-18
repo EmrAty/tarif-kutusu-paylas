@@ -287,9 +287,13 @@ export async function collectStats({ now = Date.now() } = {}) {
   };
 }
 
-export async function adminStatsHandler(req, res) {
+export function adminAuthorized(req) {
   const secret = process.env.ADMIN_STATS_KEY;
-  if (!secret || secret.length < 24 || !authorized(req, secret)) {
+  return Boolean(secret && secret.length >= 24 && authorized(req, secret));
+}
+
+export async function adminStatsHandler(req, res) {
+  if (!adminAuthorized(req)) {
     res.status(401).json({ error: "Yetkisiz." });
     return;
   }

@@ -30,6 +30,8 @@ Kullanıcı TikTok/Instagram/YouTube yemek videosunun linkini/açıklamasını v
 - `docs/porsiyon-hesabi.md` — porsiyon kuralları ve kaynakları. `docs/history/` — geçmiş.
 - `android-twa/` ve `android-capacitor-builds/` repoda yok, yalnızca eski makinedeki proje kopyasında.
 
+**Yönetim paneli:** `/panel` (`app/public/panel/`) + `/api/profile?admin=panel` ve `?admin=stats`; `ADMIN_STATS_KEY` (yalnızca Production) ister. Ayrı API dosyası değil, çünkü Hobby en fazla 12 fonksiyon. Panel içeriği (güncelleme notları, indirmeler) Redis `admin:panel-content` anahtarında durur; depo herkese açık olduğu için koda ya da `public/` altına konmaz.
+
 ## Temel kurallar ve kararlar
 
 **Native mi, web mi?** WebView canlı siteyi yükler (`capacitor.config.json` → `server.url = https://tarifkutusu.app`; dist gömülmez, çünkü `/api/*` uçlarında CORS yok). Bu yüzden:
