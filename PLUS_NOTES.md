@@ -25,7 +25,7 @@ Dal: `feature/plus-subscription` (`origin/main` `cbe512a` üstünde). 13 Aralık
 ## Yayına kadar kalanlar (sırayla)
 1. v17 AAB kapalı teste yüklenir (Play'de abonelik oluşturma ancak ondan sonra açılır).
 2. Play'de 6 abonelik: `tk_plus_individual`, `tk_plus_family_2` … `tk_plus_family_6`; her birinde `monthly` ve `yearly` temel plan (otomatik yenilenen); yıllıklara 3 günlük ücretsiz deneme teklifi (yeni müşteri). **Kimlikler sonradan değiştirilemez.**
-3. RevenueCat: ürünleri içe aktar, hepsini `tarif_kutusu_plus` hakkına bağla, webhook'u ekle (`https://tarifkutusu.app/api/profile?billing=webhook`), Google developer notifications'ı bağla (dönem sonu değişiklikleri için şart).
+3. RevenueCat: ürünleri içe aktar, hepsini `tarif_kutusu_plus` hakkına bağla, webhook'u ekle (`https://tarifkutusu.app/api/profile?billing=webhook`), Google developer notifications'ı bağla (dönem sonu değişiklikleri için şart). _18 Aralık 2026: Google developer notifications bağlandı (topic `Play-Store-Notifications`, Play'e yazıldı, Pub/Sub Publisher izni verildi, test bildirimi RevenueCat'te alındı). Ürün içe aktarma ve webhook hâlâ bekliyor._
 4. Env'ler girilir, Preview'da lisanslı test hesabıyla satın alma / artırma / azaltma / iptal / geri yükleme denenir.
 5. Vercel Pro (Hobby ticari kullanıma kapalı), Play Data Safety formunda satın alma geçmişi beyanı.
 6. Web yayını v17 ile aynı zamana denk getirilir: **yayınla birlikte test Plus'ı kullanan herkesin Plus'ı kapanır** (gerekirse RevenueCat panelinden hediye hak verilebilir).
