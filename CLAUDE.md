@@ -43,7 +43,7 @@ Kullanıcı TikTok/Instagram/YouTube yemek videosunun linkini/açıklamasını v
 
 **Android build**
 - JDK 21 gerekir: `JAVA_HOME=C:\Users\emrea\.bubblewrap\jdk-21.0.12.1+1` (Java 17/19 yetmez); `ANDROID_HOME=C:\Users\emrea\.bubblewrap\android_sdk`.
-- AAB: `cd app/android && ./gradlew bundleRelease` → `app/build/outputs/bundle/release/app-release.aab`. Her Play build'inde `versionCode` artar (şu an 16).
+- AAB: `cd app/android && ./gradlew bundleRelease` → `app/build/outputs/bundle/release/app-release.aab`. Her Play build'inde `versionCode` artar (şu an 18).
 - Dosya adına sürüm yaz (ör. `…-v16.apk`) — eski adla karışma yaşandı. Upload-key imzalı sideload APK, Play sürümünün üstüne kurulmaz (önce kaldır).
 
 **Vercel fonksiyonları**

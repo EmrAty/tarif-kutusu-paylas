@@ -13,7 +13,7 @@ Dal: `feature/plus-subscription` (`origin/main` `cbe512a` üstünde). 13 Aralık
 - Uçlar (Vercel 12 fonksiyon sınırı nedeniyle yeni dosya yok): `POST /api/profile?billing=webhook`, `POST /api/profile {action:"syncSubscription"}`, `POST /api/families {action:"setupPlan"}`.
 - Eski bedava Plus anahtarı (`POST /api/profile {isPlus}`) yalnızca `PLUS_TEST_MODE=1` iken çalışır; `VERCEL_ENV=production`'da hiçbir zaman.
 - İstemci: `src/billing.js` (eklenti köprüsü), `src/billingPlans.js` (saf mantık), `src/PlusPlans.jsx` (ekran; adımlar: Bireysel/Aile → kişi sayısı → aylık/yıllık fiyat; Android geri tuşu bir önceki adıma döner). Misafir satın alamaz; v16 "Uygulamayı Güncelle" görür; web'de satın alma yok.
-- Android: `MainActivity` `singleTop` (banka onayı satın almayı iptal ettirmesin), `ShareActivity` `CLEAR_TOP | SINGLE_TOP`. v17 / 15.6.
+- Android: `MainActivity` `singleTop` (banka onayı satın almayı iptal ettirmesin), `ShareActivity` `CLEAR_TOP | SINGLE_TOP`. v18 / 15.7.
 
 ## Vercel ortam değişkenleri (kullanıcı girer)
 | Ad | Nerede | Ne |
