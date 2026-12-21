@@ -35,3 +35,4 @@ Dal: `feature/plus-subscription` (`origin/main` `cbe512a` üstünde). 13 Aralık
 - AAB: `android-capacitor-builds\tarif-kutusu-v19-plus.aab` (Play alpha kanalında TASLAK sürüm olarak duruyor, incelemeye gönderilmedi).
 - Play Data Safety'ye "İşlem geçmişi" eklendi (kaydedildi, incelemeye gönderilmedi). Play imza SHA-1'i Firebase'de kayıtlı.
 - Kalan: Vercel env'leri + RevenueCat webhook'u (oturum açılmalı) → main (onay ister) → v19 kapalı test + lisanslı test hesabıyla satın alma → üretim. Yeni özelliklerin telefon testleri tamamlanmadı (`docs/qr-ve-cevrimdisi.md`, `docs/kategori-puf-elimde.md`).
+- 21 Aralık (akşam): v19 kapalı test + Data Safety Google incelemesine gönderildi. Kullanıcı RevenueCat/Vercel anahtarlarını girdiğini bildirdi (doğrulanmadı; main yayınından sonra webhook ucu yanlış anahtarla 401 vermeli, 503 = env yok). Kullanıcı canlıya alma onayı VERMEDİ.
