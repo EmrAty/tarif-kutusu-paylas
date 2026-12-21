@@ -18,6 +18,8 @@ import crypto from "node:crypto";
 import { requireUser } from "./_lib/auth.js";
 import { redisGetJSON, redisCommand } from "./_lib/redis.js";
 import { assertFamilyAccess, verifiedFamilyIds } from "./_lib/families.js";
+import { getProfile } from "./_lib/profile.js";
+import { normalizeCustomCategories, cleanCategoryRef, isFixedCategory, isAcceptableRecipeCategory, CATEGORY_NAME_MAX } from "../shared/categories.js";
 import { checkRateLimit, reserveAiBudget, assertKillSwitchOff, clientIp, sendGuardError } from "./_lib/aiGuard.js";
 import { checkInputBudget, textChars, INPUT_TOO_LARGE_CODE } from "./_lib/aiInputBudget.js";
 import { CONTENT_LANGUAGES, contentLangOf, isContentLanguage, sameNumbers, translationPayload } from "../shared/recipeLocales.js";
@@ -41,7 +43,7 @@ const PROMPT_VERSION = "v2";
 export const TRANSLATE_INPUT_LIMITS = {
   maxTotalChars: 16_000,
   fields: { title: 300, assumptions: 4_000, servings_note: 2_000 },
-  arrays: { ingredients: 150, instructions: 120 },
+  arrays: { ingredients: 150, instructions: 120, tips: 30 },
 };
 // Liste başlıkları modu: tek başlık en çok 300 karakter (daha uzunu Claude'a
 // gönderilmez, asıl hâliyle kalır), tek çağrıdaki başlıkların toplamı en çok 8 bin.
@@ -78,7 +80,8 @@ Rules:
 - Use the ingredient name a home cook in the target language actually uses (into Turkish: honey -> bal, buttermilk -> yayık ayranı, heavy cream -> krema). If there is no exact equivalent, keep the original name instead of substituting a different ingredient (bacon is not pastırma, flank steak is not bonfile; bread, cheese and sauce varieties, cuts of meat, brand and product names stay as they are). Do not write the same ingredient in two languages ("Pastırma (bacon)").
 - "groups" (if present) are section titles of the ingredient list ("Sauce", "Spice mix"); translate each one, same count and order.
 - Keep brand and product names, and URLs, unchanged.
-- "servings_note" explains how a serving count was calculated; translate it faithfully and keep every number and unit.`;
+- "servings_note" explains how a serving count was calculated; translate it faithfully and keep every number and unit.
+- "tips" (if present) are cooking tips from the original source; translate each one, same count and order, without adding advice of your own.`;
 }
 
 const RECIPE_SCHEMA = {
@@ -107,6 +110,13 @@ const RECIPE_SCHEMA_WITH_GROUPS = {
   properties: { ...RECIPE_SCHEMA.properties, groups: { type: "array", items: { type: "string" } } },
   required: [...RECIPE_SCHEMA.required, "groups"],
 };
+// Püf noktası olan tarif için ek alan (yoksa şema ve önbellek anahtarı eskisiyle aynı).
+const TIPS_PROPERTY = { tips: { type: "array", items: { type: "string" } } };
+function recipeSchemaFor(payload) {
+  const base = payload.groups ? RECIPE_SCHEMA_WITH_GROUPS : RECIPE_SCHEMA;
+  if (!payload.tips) return base;
+  return { ...base, properties: { ...base.properties, ...TIPS_PROPERTY }, required: [...base.required, "tips"] };
+}
 const TITLES_SCHEMA = {
   type: "object",
   properties: { titles: { type: "array", items: { type: "string" } } },
@@ -179,6 +189,15 @@ export function validateTranslation(payload, out) {
     assumptions: payload.assumptions && text(out.assumptions) && sameNumbers(payload.assumptions, out.assumptions) ? text(out.assumptions) : payload.assumptions,
     servings_note:
       payload.servings_note && text(out.servings_note) && sameNumbers(payload.servings_note, out.servings_note) ? text(out.servings_note) : payload.servings_note,
+    // Püf noktaları: sayı ve sıra aynı olmalı; sayısı değişen öğe asıl metinle kalır.
+    ...(Array.isArray(payload.tips) && payload.tips.length
+      ? {
+          tips: payload.tips.map((src, i) => {
+            const tip = Array.isArray(out.tips) && out.tips.length === payload.tips.length ? text(out.tips[i]) : "";
+            return tip && sameNumbers(src, tip) ? tip : src;
+          }),
+        }
+      : {}),
     ...(Array.isArray(payload.groups) && payload.groups.length
       ? {
           groups: payload.groups.map((src, i) => {
@@ -239,7 +258,7 @@ async function translateOne(uid, { recipeId, scope, target }, guard) {
   const { json, usage } = await callClaude({
     system: systemPrompt(target),
     userText: `<recipe>\n${JSON.stringify(payload)}\n</recipe>`,
-    schema: payload.groups ? RECIPE_SCHEMA_WITH_GROUPS : RECIPE_SCHEMA,
+    schema: recipeSchemaFor(payload),
   });
   const translation = validateTranslation(payload, json);
   if (!translation) throw Object.assign(new Error("Çeviri doğrulanamadı."), { status: 502 });
@@ -325,6 +344,71 @@ async function translateTitles(uid, target, guard) {
   return { titles: result, translated: batch.length, skipped };
 }
 
+// Özel kategori adları (bkz. shared/categories.js): kullanıcının kendi kategorileri +
+// erişebildiği tariflerdeki categoryRef'li adlar. Ad hiçbir zaman değişmez; çeviri
+// yalnızca gösterim içindir ve kullanıcının önbelleğinde (user:<uid>:translations:<dil>,
+// alan c:<sürüm>:<sha1(dil + ad)>) kalır: aynı ad bir kez çevrilir. Kişi adı (parantez)
+// istemcide eklenir, çeviriye hiç gitmez.
+export const CATEGORY_TRANSLATE_MAX = 60;
+// Kategori çevirisinin kendi sürümü (tarif/başlık önbelleği etkilenmesin). v3: tekil/çoğul
+// korunur ("Çorba" → "Soup", "Çorbalar" → "Soups"); v2'nin çoğullaştırdığı kayıtlar kullanılmaz.
+const CATEGORY_PROMPT_VERSION = "v3";
+const categoryField = (lang, name) => `c:${CATEGORY_PROMPT_VERSION}:${sha("sha1", `${lang}\n${name}`)}`;
+export const categoryTranslationKey = (lang, name) => `${lang}\n${name}`;
+
+async function translateCategories(uid, target, guard) {
+  const profile = await getProfile(uid);
+  const families = await verifiedFamilyIds(uid, profile);
+  const wanted = new Map(); // anahtar -> { lang, name }
+  const add = (name, lang) => {
+    if (typeof name !== "string" || !name || name.length > CATEGORY_NAME_MAX || isFixedCategory(name)) return;
+    const l = isContentLanguage(lang) ? lang : "tr";
+    if (l === target) return;
+    wanted.set(categoryTranslationKey(l, name), { lang: l, name });
+  };
+  for (const c of normalizeCustomCategories(profile.categories)) add(c.name, c.lang);
+  const buckets = await Promise.all([`user:${uid}`, ...families.map((f) => `family:${f}`)].map((o) => readRecipes(`${o}:recipes`)));
+  for (const list of buckets) {
+    for (const r of list) {
+      const ref = cleanCategoryRef(r && r.categoryRef);
+      // Bağsız (eski) özel kategoriler Türkçe kabul edilir (istemcideki categoryOf ile aynı).
+      if (ref) add(r.category, ref.lang);
+      else if (r && isAcceptableRecipeCategory(r.category)) add(r.category, "tr");
+    }
+  }
+  const result = {};
+  if (!wanted.size) return { categories: result, translated: 0 };
+  const owner = `user:${uid}`;
+  const entries = [...wanted.entries()];
+  const cached = (await redisCommand(["HMGET", translationsKey(owner, target), ...entries.map(([, w]) => categoryField(w.lang, w.name))])) || [];
+  const missing = [];
+  entries.forEach(([key, w], i) => {
+    if (cached[i]) result[key] = cached[i];
+    else missing.push([key, w]);
+  });
+  const batch = missing.slice(0, CATEGORY_TRANSLATE_MAX);
+  if (batch.length) {
+    await guardTranslation(guard);
+    const { json } = await callClaude({
+      system: `${systemPrompt(target)}\n- The input is a list of recipe category names (section titles a user created). Translate each one into ${CONTENT_LANGUAGES[target].name} as literally as natural wording allows. Keep the grammatical number exactly: a singular name stays singular and a plural name stays plural (e.g. "Çorba" → "Soup", "Çorbalar" → "Soups"; "Soup" → "Çorba", "Soups" → "Çorbalar"). Do not add, drop or explain words, and keep proper names as they are. Return the same number of names in the same order, in "titles".`,
+      userText: `<recipe>\n${JSON.stringify({ titles: batch.map(([, w]) => w.name) })}\n</recipe>`,
+      schema: TITLES_SCHEMA,
+    });
+    const out = Array.isArray(json && json.titles) ? json.titles : [];
+    if (out.length === batch.length) {
+      const pairs = [];
+      batch.forEach(([key, w], i) => {
+        const tr = typeof out[i] === "string" ? out[i].replace(/\s+/g, " ").trim().slice(0, CATEGORY_NAME_MAX * 2) : "";
+        if (!tr) return;
+        result[key] = tr;
+        pairs.push(categoryField(w.lang, w.name), tr);
+      });
+      await cacheSet(owner, target, pairs).catch(() => {});
+    }
+  }
+  return { categories: result, translated: batch.length };
+}
+
 export default async function handler(req, res) {
   if (req.method !== "POST") {
     res.status(405).json({ error: "Method not allowed" });
@@ -345,7 +429,11 @@ export default async function handler(req, res) {
   const guard = { uid: user.uid, isAnonymous: user.isAnonymous, ip: clientIp(req) };
   try {
     const result =
-      mode === "titles" ? await translateTitles(user.uid, target, guard) : await translateOne(user.uid, { recipeId, scope, target }, guard);
+      mode === "titles"
+        ? await translateTitles(user.uid, target, guard)
+        : mode === "categories"
+          ? await translateCategories(user.uid, target, guard)
+          : await translateOne(user.uid, { recipeId, scope, target }, guard);
     res.status(200).json(result);
   } catch (e) {
     if (sendGuardError(res, e)) return;

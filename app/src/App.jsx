@@ -1,10 +1,11 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef, useLayoutEffect, useSyncExternalStore } from "react";
 import { fetchAllTitles } from "./titleTranslation.js";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import {
   ChefHat, Plus, Minus, Link2, ExternalLink, Trash2, Loader2, ArrowLeft, ArrowRight, AlertCircle,
   FileText, Pencil, Check, ChevronDown, Star, Search, ShoppingCart, Clock, Gauge, Undo2, X, Package, Download,
   Mail, LogOut, Users, Crown, Settings, UserCircle, Copy, Sparkles, LogIn, Bell, Info, Lock, RefreshCw, MoreHorizontal,
+  Lightbulb, FolderPlus, QrCode, ScanLine, WifiOff,
 } from "lucide-react";
 import { auth, googleProvider, retireWebPush } from "./firebase.js";
 import {
@@ -29,6 +30,9 @@ import ShareReceiver from "./capacitorShare.js";
 import NativeSplash from "./capacitorSplash.js";
 import { scaleIngredient, FRACTION_GLYPHS, scaleNutrition, perServingNutrition, baseServingsOf, maxServingsFor, MIN_SERVINGS } from "./servings.js";
 import { CATEGORIES } from "../shared/recipeExtraction.js";
+import { categoryOf, categoryOptions, categoryFields, cleanCategoryName, validateNewCategory, normalizeCustomCategories, legacyCategoryRef, CATEGORY_NAME_MAX } from "../shared/categories.js";
+import { tipsOf, normalizeTips } from "../shared/recipeTips.js";
+import { matchRecipes } from "./pantryMatch.js";
 import { MAX_IMAGES, validateImageBatch } from "../shared/imageLimits.js";
 import { compressImageFile } from "./imageCompress.js";
 import { FREE_RECIPE_LIMIT, FREE_LIMIT_ERROR_CODE } from "../shared/limits.js";
@@ -39,16 +43,26 @@ import { appUpdateGate, clientOutdatedError, reloadForUpdate, reloadDidNotHelp, 
 import { serverErrorKey, readErrorBody, classifyErrorResponse } from "./apiErrors.js";
 import { contentLangOf, translationPayload } from "../shared/recipeLocales.js";
 import { localizeRecipe, displayIngredient, contentFingerprint, localizeAmount, approxText } from "./recipeLocale.js";
-import { presentRecipe, presentIngredients, groupRuns, hasEstimatedAmounts } from "./ingredientPresentation.js";
+import { presentRecipe, groupRuns, hasEstimatedAmounts } from "./ingredientPresentation.js";
 import { servingsUnitOf } from "../shared/portionEstimate.js";
 import { safeRecipeLink } from "../shared/safeLink.js";
 import { amountFlagsAfterEdit } from "../shared/ingredientText.js";
 import { normalizeSuggestion, normalizeSuggestions } from "../shared/pantrySuggestions.js";
-import { saveRecipeToTargets, extractionSignature } from "./saveTargets.js";
+import { saveRecipeToTargets, extractionSignature, savedRecipeId } from "./saveTargets.js";
+import { familyCopyId } from "../shared/recipeIds.js";
+import { transferRecipe, transferOptions } from "./recipeTransfer.js";
+import { titleTargets, writeTitle } from "./recipeTitles.js";
+import { groupCopies, copiesOf, groupIdOf } from "./recipeGroups.js";
 import { saveTicket as saveGuestMergeTicket, clearTicket as clearGuestMergeTicket, syncGuestMerge } from "./guestMergeClient.js";
 import { useLanguage, LANGUAGES, translate } from "./i18n.jsx";
 import PlusPlans, { previousStep } from "./PlusPlans.jsx";
 import { billingAvailability, startBilling, manageSubscriptionUrl, PROMO_REDEEM_URL } from "./billing.js";
+import { createOfflineCache, createIdbStorage, isOfflineError } from "./offlineCache.js";
+import { buildImportedRecipe, addSharedRecipeOnce, existingImports } from "./recipeShareClient.js";
+import { buildShareUrl, readShareTokenFromLocation, SHARE_PARAM } from "./qr/qrLink.js";
+import QrCodeView from "./qr/QrCodeView.jsx";
+import QrScanner from "./qr/QrScanner.jsx";
+import { QR_COLORS, QR_SHEET_CSS, QR_SHEET_EXIT_MS, QR_STYLES } from "./qr/qrTheme.js";
 
 // ShareReceiver/NativeSplash sadece Android tarafında yazılmış özel native plugin'ler
 // (bkz. app/android/.../ShareReceiverPlugin.java, NativeSplashPlugin.java) - iOS'ta
@@ -275,10 +289,12 @@ function LockedOverlay({ size = 22 }) {
     </span>
   );
 }
+const RESYNC_INTERVAL_MS = 8000; // internetsiz açılıştan sonra sunucuyu yeniden deneme aralığı
 const SCREEN_EXIT_MS = 200; // mobil "ekran" kapanış animasyonunun süresi (gerçek view değişiminden önce)
 // Mobilde/Capacitor'da tarif listesinin (Sidebar) üstünde kalmayıp onun yerine
 // tam ekran açılan, kendi giriş/çıkış animasyonu + scroll-üste-sıfırlama olan view'lar.
-const FULLSCREEN_VIEWS = ["detail", "add", "manual", "shopping", "pantry", "cook", "favorites"];
+// "edit": Tarifi Düzenle, Pişirme modu gibi ayrı ekran (mobilde liste gizlenir, geri → tarif).
+const FULLSCREEN_VIEWS = ["detail", "add", "manual", "shopping", "pantry", "cook", "favorites", "edit", "qrImport"];
 
 // "Elimde Bunlar Var" AI önerileri kategori döndürmüyor (bkz. suggest-recipes.js
 // şeması); normal recipe şemasında kategori zorunlu olduğu için kaydederken bu
@@ -391,19 +407,27 @@ export async function authedFetch(path, { method = "GET", body } = {}) {
 // Tarif / alışveriş listesi / kiler verisi: sürümlü, çakışma güvenli depo
 // (bkz. src/syncedBuckets.js ve api/_lib/versionedBucket.js). Okuma hatası
 // asla "boş" sayılmaz; değişiklikler niyet (updater) olarak gönderilir.
+// Ağ hatası (internet yok, fetch hiç yanıt almadı) `network_error` kodunu taşır:
+// çevrimdışı görüntüleme bunu yetki hatasından ayırır (bkz. src/offlineCache.js).
+const networkError = (cause) => Object.assign(new Error(translate("offline.needsNetwork")), { code: "network_error", cause });
 async function dataRequest(method, { query, body }) {
   const user = auth.currentUser;
   if (!user) throw new Error(translate("errors.sessionNotFound"));
   const token = await user.getIdToken();
   const url = method === "GET" ? `/api/data?${new URLSearchParams(query).toString()}` : "/api/data";
-  const res = await fetch(url, {
-    method,
-    headers: {
-      Authorization: `Bearer ${token}`,
-      ...(body ? { "Content-Type": "application/json" } : {}),
-    },
-    body: body ? JSON.stringify(body) : undefined,
-  });
+  let res;
+  try {
+    res = await fetch(url, {
+      method,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        ...(body ? { "Content-Type": "application/json" } : {}),
+      },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch (e) {
+    throw networkError(e);
+  }
   const data = await res.json().catch(() => null);
   return { status: res.status, body: data };
 }
@@ -414,11 +438,24 @@ function normalizeBucket(bucket, data) {
   return data.map((r) => (r && r.category && LEGACY_CATEGORY_MAP[r.category] ? { ...r, category: LEGACY_CATEGORY_MAP[r.category] } : r));
 }
 
+// Çevrimdışı görüntüleme (bkz. src/offlineCache.js, docs/qr-ve-cevrimdisi.md):
+// sunucunun onayladığı tarif listeleri hesap bazında cihaza (IndexedDB) yazılır.
+// Kopya yalnızca gösterilir; dataStore'a hiç girmez, üzerine yazım yapılamaz.
+const offlineCache = createOfflineCache({ storage: createIdbStorage() });
+let offlineCacheUid = null; // dataStore'un şu anki oturumu (reset ile birlikte değişir)
+
 const dataStore = createBucketStore({
   transport: createDataTransport(dataRequest),
   normalize: normalizeBucket,
   updateGate: appUpdateGate,
+  onAccept: (bucket, scope, data, version) => {
+    if (bucket === "recipes" && offlineCacheUid) offlineCache.saveBucket(offlineCacheUid, scope, version, data);
+  },
 });
+
+// Kamerayla QR okuma için kamera izni ilk kez bu Android sürümünde (versionCode)
+// var; daha eski APK'da kamera açılmaz, yalnızca görselden okuma sunulur.
+const QR_CAMERA_MIN_ANDROID_BUILD = 17;
 
 function useBucket(bucket, scopeKey) {
   const state = useSyncExternalStore(dataStore.subscribe, dataStore.getState);
@@ -433,6 +470,8 @@ const isSettled = (snap) => !!snap && (snap.status === BUCKET_STATUS.READY || sn
 
 // Kayıt hatasının kullanıcıya gösterilecek metni.
 function saveErrorMessage(e, t) {
+  if (e?.code === NOT_LOADED && isOfflineError(e.cause)) return t("offline.readOnly");
+  if (e?.code === "network_error") return t("offline.readOnly");
   if (e?.code === NOT_LOADED) return t("errors.dataNotLoaded");
   if (e?.code === CONFLICT_EXHAUSTED) return t("errors.saveConflict");
   if (e?.code === CLIENT_OUTDATED) return t("errors.clientOutdated");
@@ -909,7 +948,7 @@ export default function TarifKutusu() {
   const [caption, setCaption] = useState("");
   const [notes, setNotes] = useState("");
   const [images, setImages] = useState([]);
-  const [category, setCategory] = useState("");
+  const [category, setCategory] = useState(null); // kategori tanımlayıcısı (shared/categories.js) | null
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [undoState, setUndoState] = useState(null); // { recipe, index }
@@ -943,6 +982,13 @@ export default function TarifKutusu() {
   const [plusStatus, setPlusStatus] = useState(null);
   // Plus ayrıntısı (/api/profile → plus): kaynak, plan, bitiş tarihi. null = bilinmiyor.
   const [plusInfo, setPlusInfo] = useState(null);
+  // Kullanıcının kendi kategorileri (profil; bkz. shared/categories.js) ve
+  // "Yeni Kategori Oluştur" penceresi ({ onCreated } | null).
+  const [customCategories, setCustomCategories] = useState([]);
+  const [categoryModal, setCategoryModal] = useState(null);
+  // Basılı tutma menüsünden "Aileye taşı veya kopyala" penceresi. Başlık açılışta
+  // sabitlenir (taşınınca kişisel kayıt kalkar, pencere sonucu göstermeye devam eder).
+  const [transferModal, setTransferModal] = useState(null); // { id, title } | null
   const [menuOpen, setMenuOpen] = useState(false);
   const [modalView, setModalView] = useState(null); // "account" | "families" | "plus" | "settings" | null
   // Free tarif sınırı dolunca yeni tarif eklemeye çalışınca açılan uyarı.
@@ -954,6 +1000,49 @@ export default function TarifKutusu() {
   const [modalClosing, setModalClosing] = useState(false);
   const modalClosingRef = React.useRef(false);
   const [manualPrefill, setManualPrefill] = useState(null);
+  // QR paylaşımı (bkz. aşağıdaki "QR ile tarif paylaşımı" bölümü).
+  const [shareQrFor, setShareQrFor] = useState(null); // { title, source } | null
+  // İnternet yok açıklaması: başlıktaki simgeye basılı tutunca açılan pencere. null | "open" | "closing"
+  const [offlineInfo, setOfflineInfo] = useState(null);
+  const offlineInfoTimer = useRef(null);
+  const closeOfflineInfo = useCallback(() => {
+    setOfflineInfo((v) => (v ? "closing" : v));
+    clearTimeout(offlineInfoTimer.current);
+    offlineInfoTimer.current = setTimeout(() => setOfflineInfo(null), QR_SHEET_EXIT_MS);
+  }, []);
+  const [qrScanOpen, setQrScanOpen] = useState(false);
+  // QR pencereleri kapanırken önce animasyon oynar, sonra kaldırılır (bkz. qr/qrTheme.js).
+  const [shareQrClosing, setShareQrClosing] = useState(false);
+  const [qrScanClosing, setQrScanClosing] = useState(false);
+  const qrCloseTimers = useRef({});
+  const closeShareQr = useCallback(() => {
+    setShareQrClosing(true);
+    clearTimeout(qrCloseTimers.current.share);
+    qrCloseTimers.current.share = setTimeout(() => {
+      setShareQrFor(null);
+      setShareQrClosing(false);
+    }, QR_SHEET_EXIT_MS);
+  }, []);
+  const closeQrScan = useCallback(() => {
+    setQrScanClosing(true);
+    clearTimeout(qrCloseTimers.current.scan);
+    qrCloseTimers.current.scan = setTimeout(() => {
+      setQrScanOpen(false);
+      setQrScanClosing(false);
+    }, QR_SHEET_EXIT_MS);
+  }, []);
+  const openQrScan = useCallback(() => {
+    clearTimeout(qrCloseTimers.current.scan);
+    setQrScanClosing(false);
+    setQrScanOpen(true);
+  }, []);
+  const openShareQr = useCallback((value) => {
+    clearTimeout(qrCloseTimers.current.share);
+    setShareQrClosing(false);
+    setShareQrFor(value);
+  }, []);
+  const [qrImport, setQrImport] = useState(null); // { token, status, data, title, category, error, busy, existing }
+  const [pendingShareToken, setPendingShareToken] = useState(null);
   const { updateAvailable, updateRequired } = useUpdateAvailable();
   const listScrollYRef = React.useRef(0);
   const prevViewRef = React.useRef(view);
@@ -1014,7 +1103,7 @@ export default function TarifKutusu() {
       return;
     }
     if (closingScreenRef.current) return;
-    const backTarget = view === "shopping" ? shoppingReturnView : view === "cook" ? "detail" : "list";
+    const backTarget = view === "shopping" ? shoppingReturnView : view === "cook" || view === "edit" ? "detail" : "list";
     const reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const isMobileWidth = window.innerWidth < 768;
     if (reduceMotion || !isMobileWidth) {
@@ -1076,6 +1165,9 @@ export default function TarifKutusu() {
 
   const handleSignOut = async () => {
     await unregisterPushForSignOut();
+    // Bu cihazdaki çevrimdışı tarif kopyası çıkışta silinir (sonraki hesap görmesin).
+    offlineCacheUid = null;
+    await offlineCache.purgeExcept(null).catch(() => {});
     await signOut(auth);
   };
 
@@ -1091,6 +1183,8 @@ export default function TarifKutusu() {
     } catch (e) {
       // depolama yoksa temizlenecek bir şey de yok
     }
+    offlineCacheUid = null;
+    await offlineCache.purgeExcept(null).catch(() => {});
     await signOut(auth).catch(() => {});
     window.location.replace("/");
   };
@@ -1133,18 +1227,33 @@ export default function TarifKutusu() {
     setPlusStatus(cached === "1" ? true : cached === "0" ? false : null);
     let cancelled = false;
     const epoch = plusEpochRef.current;
+    setCustomCategories([]);
+    profileOkRef.current = false;
     authedFetch("/api/profile")
       .then((data) => {
         if (cancelled) return;
         setPlusInfo((prev) => prev || data.plus || null);
+        setCustomCategories(normalizeCustomCategories(data.categories));
         if (epoch === plusEpochRef.current) applyPlusStatus(!!data.isPlus);
+        profileOkRef.current = true;
       })
       .catch(() => {
-        // alınamazsa son bilinen değer kullanılmaya devam eder
+        // alınamazsa son bilinen değer kullanılmaya devam eder; bağlantı dönünce
+        // yeniden denenir (bkz. reloadProfile ve "yeniden bağlanma" effect'i)
       });
     return () => {
       cancelled = true;
     };
+  }, [plusStatusKey, applyPlusStatus]);
+  const profileOkRef = useRef(false);
+  const reloadProfile = useCallback(async () => {
+    if (!plusStatusKey) return;
+    const epoch = plusEpochRef.current;
+    const data = await authedFetch("/api/profile");
+    setPlusInfo(data.plus || null);
+    setCustomCategories(normalizeCustomCategories(data.categories));
+    if (epoch === plusEpochRef.current) applyPlusStatus(!!data.isPlus);
+    profileOkRef.current = true;
   }, [plusStatusKey, applyPlusStatus]);
 
   // Aile durumu (üyelik, aile reisi, yönetim yetkisi, davet kodu, Plus/kilit)
@@ -1156,6 +1265,8 @@ export default function TarifKutusu() {
   applyFamiliesRef.current = (split) => {
     setIsPlus(split.isPlus);
     applyPlusStatus(split.isPlus);
+    // Çevrimdışı kopya: yalnızca sunucunun doğruladığı (üye + Plus) ailelerinki kalır.
+    if (offlineCacheUid) offlineCache.retainFamilies(offlineCacheUid, split.families.map((f) => ({ id: f.id, name: f.name })), { isPlus: !!split.isPlus }).catch(() => {});
     // Üyeliği sunucuda doğrulanamayan aile (profilde var, üye listesinde yok)
     // veri yüklemeye ve hedef listelerine girmez; yalnızca Aileler ekranında
     // "tekrar katıl / ayrıl" kartı olarak görünür.
@@ -1175,8 +1286,13 @@ export default function TarifKutusu() {
   const personNameRef = useRef(personName);
   personNameRef.current = personName;
 
+  // Aile/Plus bilgisi sunucudan alınamadı mı (ağ hatası)? Öyleyse yeniden bağlanma
+  // effect'i başarılı olana dek tekrar dener.
+  const [familiesSyncFailed, setFamiliesSyncFailed] = useState(false);
   const loadFamiliesState = useCallback(async () => {
     const result = await familySync.load({ name: personNameRef.current });
+    if (result.status === "applied") setFamiliesSyncFailed(false);
+    else if (result.status === "error") setFamiliesSyncFailed(true);
     // Daha yeni bir istek yoldaysa "yüklendi" kararını o verir.
     if (result.status !== "stale" && result.status !== "skipped") setFamiliesLoaded(true);
     return result;
@@ -1426,6 +1542,16 @@ export default function TarifKutusu() {
       // ?openRecipe= : eskiden gösterilmiş bir web bildirimine tıklanınca
       // (firebase-messaging-sw.js) doğrudan o tarife gitmek için. Web push
       // artık kapalı; bağlantı geriye uyum için okunmaya devam ediyor.
+      // QR paylaşım bağlantısı tarayıcıda/uygulamada açıldıysa (?recipeShare=…).
+      const shareToken = readShareTokenFromLocation(window.location);
+      if (shareToken) {
+        const url = new URL(window.location.href);
+        url.searchParams.delete(SHARE_PARAM);
+        window.history.replaceState({}, "", url);
+        setPendingShareToken(shareToken);
+        return;
+      }
+
       const openRecipeId = params.get("openRecipe");
       if (openRecipeId) {
         setPendingRecipeId(openRecipeId);
@@ -1554,6 +1680,16 @@ export default function TarifKutusu() {
         CapacitorApp.minimizeApp();
       } else if (openRoundingSheet.close) {
         openRoundingSheet.close();
+      } else if (offlineInfo) {
+        closeOfflineInfo();
+      } else if (qrScanOpen) {
+        closeQrScan();
+      } else if (shareQrFor) {
+        closeShareQr();
+      } else if (transferModal) {
+        setTransferModal(null);
+      } else if (categoryModal) {
+        setCategoryModal(null);
       } else if (limitModalOpen) {
         setLimitModalOpen(false);
       } else if (languageModalOpenRef.current) {
@@ -1575,7 +1711,7 @@ export default function TarifKutusu() {
     return () => {
       if (listenerHandle) listenerHandle.remove();
     };
-  }, [view, menuOpen, modalView, limitModalOpen, closeActiveScreen, closeModal]);
+  }, [view, menuOpen, modalView, limitModalOpen, categoryModal, transferModal, qrScanOpen, shareQrFor, closeActiveScreen, closeModal, closeQrScan, closeShareQr, offlineInfo, closeOfflineInfo]);
 
   // Yalnızca başarıyla yüklenmiş tarif kovaları (gösterim = onaylı veri +
   // bekleyen değişiklikler). Yüklenemeyen kova burada hiç yer almaz; boş liste
@@ -1651,6 +1787,7 @@ export default function TarifKutusu() {
     CapacitorApp.addListener("resume", () => {
       refreshRecipeBucket(PERSONAL);
       familiesRef.current.forEach((f) => refreshRecipeBucket(f.id));
+      jobAttentionLoaderRef.current?.();
     }).then(keep);
     PushNotifications.addListener("pushNotificationReceived", (notification) => {
       const data = notification?.data || {};
@@ -1662,8 +1799,19 @@ export default function TarifKutusu() {
         craveBannerTimerRef.current = setTimeout(() => setCraveBanner(null), 8000);
         return;
       }
+      if (data.type === "recipe_failed" && data.saveFailed) {
+        jobAttentionLoaderRef.current?.();
+        return;
+      }
       if (data.type !== "recipe_ready") return;
       refreshRecipeBucket(data.scope === "family" && data.familyId ? data.familyId : PERSONAL);
+      // Birden fazla yere kaydedilen tarif: diğer aile listeleri de tazelenir;
+      // kısmi kayıt olduysa "Tekrar dene" bandı için uyarılar yeniden okunur.
+      String(data.familyIds || "")
+        .split(",")
+        .filter((id) => id && id !== data.familyId)
+        .forEach((id) => refreshRecipeBucket(id));
+      jobAttentionLoaderRef.current?.();
     }).then(keep);
     return () => {
       cancelled = true;
@@ -1675,9 +1823,103 @@ export default function TarifKutusu() {
   const authUid = authUser ? authUser.uid : null;
   useEffect(() => {
     dataStore.reset();
+    offlineCacheUid = authUid;
     if (!authUid) return;
     dataStore.load("recipes", PERSONAL);
   }, [authUid]);
+
+  // Çevrimdışı kopya: oturum belli olunca başka hesapların kopyası silinir (oturum
+  // yoksa hepsi), bu hesabınki okunur. Gösterim yalnızca kişisel liste ağ/sunucu
+  // hatasıyla yüklenemediğinde (bkz. offlineView).
+  const [offlineSnap, setOfflineSnap] = useState(null);
+  const personalLoadFailed = personalRecipesSnap?.status === BUCKET_STATUS.ERROR;
+  const personalLoadError = personalLoadFailed ? personalRecipesSnap.error : null;
+  useEffect(() => {
+    setOfflineSnap(null);
+    if (!authChecked) return undefined;
+    let cancelled = false;
+    offlineCache
+      .purgeExcept(authUid)
+      .catch(() => {})
+      .then(() => (authUid ? offlineCache.read(authUid) : null))
+      .then((snap) => {
+        if (!cancelled) setOfflineSnap(snap);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [authChecked, authUid]);
+  // Oturum içinde bağlantı koptuysa en güncel kopya yeniden okunur; hesap sunucuda
+  // silinmiş/geçersizse (401) bu cihazdaki kopyası da silinir.
+  useEffect(() => {
+    if (!personalLoadError || !authUid) return undefined;
+    if (personalLoadError.status === 401) {
+      offlineCache.purge(authUid).catch(() => {});
+      setOfflineSnap(null);
+      return undefined;
+    }
+    let cancelled = false;
+    offlineCache
+      .read(authUid)
+      .then((snap) => {
+        if (!cancelled) setOfflineSnap(snap);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [personalLoadError, authUid]);
+  const offlineError = personalLoadError && isOfflineError(personalLoadError) ? personalLoadError : null;
+  const offlineView = offlineError && offlineSnap && offlineSnap.buckets && offlineSnap.buckets.personal ? offlineSnap : null;
+  // Gösterim için: çevrimdışıyken sunucudan yüklenemeyen listelerin yerine cihazdaki
+  // son onaylı kopya. Yazma yolları (mutateRecipes → dataStore) bunu hiç görmez.
+  const viewBuckets = useMemo(() => {
+    if (!offlineView) return recipeBuckets;
+    const out = { ...recipeBuckets };
+    Object.entries(offlineView.buckets).forEach(([scope, entry]) => {
+      if (!out[scope]) out[scope] = entry.data;
+    });
+    return out;
+  }, [recipeBuckets, offlineView]);
+  // Çevrimdışı açılışta aile listesi sunucudan alınamaz: son doğrulanan aileler gösterilir.
+  const viewFamilies = useMemo(
+    () => (offlineView && families.length === 0 && Array.isArray(offlineView.meta?.families) ? offlineView.meta.families : families),
+    [offlineView, families]
+  );
+
+  // Yeniden bağlanma: uygulama internetsiz açıldıysa (ya da aile/Plus bilgisi
+  // alınamadıysa) liste, aileler, Plus ve profil sunucudan BAŞARILI olana dek
+  // yeniden istenir: "online" olayında, uygulama öne gelince ve bu durum sürdükçe
+  // aralıklarla. Eskiden yalnız "online" anında BİR kez deneniyordu; ağ o an
+  // henüz hazır değilse Plus/aile bilgisi uygulama kapanana dek boş kalıyor ve
+  // "Aileye taşı veya kopyala" düğmeleri kayboluyordu (26 Kasım, telefonda).
+  const resyncNeeded = !!offlineError || familiesSyncFailed;
+  const resync = useCallback(async () => {
+    dataStore.refresh("recipes", PERSONAL);
+    familiesRef.current.forEach((f) => dataStore.refresh("recipes", f.id));
+    await loadFamiliesState();
+    if (!profileOkRef.current) reloadProfile().catch(() => {});
+  }, [loadFamiliesState, reloadProfile]);
+  useEffect(() => {
+    if (!authUid) return undefined;
+    window.addEventListener("online", resync);
+    return () => window.removeEventListener("online", resync);
+  }, [authUid, resync]);
+  useEffect(() => {
+    if (!authUid || !resyncNeeded) return undefined;
+    const onVisible = () => {
+      if (document.visibilityState === "visible") resync();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    const timer = setInterval(() => {
+      if (document.visibilityState !== "hidden") resync();
+    }, RESYNC_INTERVAL_MS);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [authUid, resyncNeeded, resync]);
 
   useEffect(() => {
     if (!familiesLoaded) return;
@@ -1736,11 +1978,11 @@ export default function TarifKutusu() {
 
   const familyNameById = useMemo(() => {
     const map = {};
-    [...families, ...lockedFamilies].forEach((f) => {
+    [...viewFamilies, ...lockedFamilies].forEach((f) => {
       map[f.id] = f.name;
     });
     return map;
-  }, [families, lockedFamilies]);
+  }, [viewFamilies, lockedFamilies]);
 
   // Aynı tarif birden fazla yere (kişisel + bir ya da iki aile) kaydedilebiliyor —
   // her yerde AYNI id'yle saklanıyor. Burada id'ye göre tekilleştirip, o tarifin
@@ -1758,8 +2000,8 @@ export default function TarifKutusu() {
         }
       });
     };
-    addFrom(PERSONAL, recipeBuckets[PERSONAL] || []);
-    families.forEach((f) => addFrom(f.id, recipeBuckets[f.id] || []));
+    addFrom(PERSONAL, viewBuckets[PERSONAL] || []);
+    viewFamilies.forEach((f) => addFrom(f.id, viewBuckets[f.id] || []));
     // Kilitli aile tarifleri yalnızca kart olarak (özet; malzeme/yapılış yok).
     // Aynı tarif erişilebilir bir listede de varsa o kopya kullanılır ve kilitli
     // ailenin kapsamı ona EKLENMEZ (değişiklikler kilitli aileye yazılmaya
@@ -1770,7 +2012,7 @@ export default function TarifKutusu() {
       });
     });
     return Array.from(byId.values());
-  }, [recipeBuckets, families, lockedFamilies, lockedSummaries]);
+  }, [viewBuckets, viewFamilies, lockedFamilies, lockedSummaries]);
 
   // Free hesapta sınırı aşan en yeni kişisel tarifler kilitli (bkz.
   // src/recipeLocks.js). Türetilmiş durum: Redis'e yazılmaz; Plus açılınca,
@@ -1780,8 +2022,8 @@ export default function TarifKutusu() {
     () =>
       plusStatus === null
         ? new Set()
-        : lockedRecipeIds(recipeBuckets[PERSONAL] || [], { isPlus: plusStatus, limit: FREE_RECIPE_LIMIT }),
-    [plusStatus, recipeBuckets]
+        : lockedRecipeIds(viewBuckets[PERSONAL] || [], { isPlus: plusStatus, limit: FREE_RECIPE_LIMIT }),
+    [plusStatus, viewBuckets]
   );
   // Plus kapalıyken aile tariflerinin tamamı kilitli (Grup 4) — aynı yeşil
   // örtü ve kilit (LockedOverlay); kişisel sınır kilidiyle aynı yol.
@@ -1793,6 +2035,138 @@ export default function TarifKutusu() {
       return !!id && (lockedIds.has(id) || lockedFamilyRecipeIds.has(id));
     },
     [lockedIds, lockedFamilyRecipeIds]
+  );
+
+  // Özel kategoriler (bkz. shared/categories.js). Kendi listem profilde (sunucuda
+  // atomik, kimlikli); tarif kategorisini ad + categoryRef olarak taşır. Seçiciler
+  // kaydedilecek yerlere göre: sabitler + kendi kategorilerim + o yerlerin
+  // tariflerinde geçen kategoriler (aile üyelerininkiler "Ad (Kişi)" görünür).
+  // Bağsız (eski) aile tariflerinin kategori sahibi: ekleyenin adı o ailenin üye
+  // listesinde tek eşleşmeyse o üye (bkz. shared/categories.js legacyCategoryRef).
+  const legacyRefIndex = useMemo(() => {
+    const map = new Map();
+    families.forEach((f) => {
+      const list = recipeBuckets[f.id] || [];
+      map.set(f.id, { members: f.members || [], siblings: list.filter((r) => r && r.categoryRef) });
+    });
+    return map;
+  }, [families, recipeBuckets]);
+  const legacyRefOf = useCallback(
+    (r) => {
+      if (!r || r.categoryRef) return null;
+      const scopes = r._scopes || [r._scope];
+      if (scopes.includes(PERSONAL)) return null;
+      for (const s of scopes) {
+        const entry = legacyRefIndex.get(s);
+        const ref = entry ? legacyCategoryRef(r, entry.members, entry.siblings) : null;
+        if (ref) return ref;
+      }
+      return null;
+    },
+    [legacyRefIndex]
+  );
+  const categoryCtx = useMemo(
+    () => ({ me: { uid: authUser?.uid || "", name: personName || "" }, mine: customCategories, legacyRefOf }),
+    [authUser, personName, customCategories, legacyRefOf]
+  );
+  const categoryRequest = useCallback(
+    async (action, body) => {
+      try {
+        const profile = await authedFetch("/api/profile", { method: "POST", body: { action, ...body } });
+        setCustomCategories(normalizeCustomCategories(profile && profile.categories));
+        return profile;
+      } catch (e) {
+        if (e && typeof e.code === "string" && e.code.startsWith("category_")) throw new Error(t(`categories.error.${e.code}`, { max: CATEGORY_NAME_MAX }));
+        throw e;
+      }
+    },
+    [t]
+  );
+  const describeCategory = useCallback((r) => categoryOf(r, categoryCtx), [categoryCtx]);
+  const categoryOptionsFor = useCallback(
+    // Kova kayıtları hangi listeden geldiklerini (_scopes) taşısın: bağsız aile tarifinin
+    // kategori sahibi listeye göre çözülür (legacyRefOf).
+    (scopes) => categoryOptions(categoryCtx, (scopes && scopes.length ? scopes : [PERSONAL]).flatMap((s) => (recipeBuckets[s] || []).map((r) => ({ ...r, _scopes: [s] })))),
+    [categoryCtx, recipeBuckets]
+  );
+  const memberNameByUid = useMemo(() => {
+    const map = {};
+    families.forEach((f) => (f.members || []).forEach((m) => m && m.uid && m.name && (map[m.uid] = m.name)));
+    return map;
+  }, [families]);
+  // Özel kategori adlarının gösterim çevirisi (asıl ad ve kimlik değişmez). Sunucu
+  // önbellekli; burada yalnızca bu oturumun belleği. Kişi adı çeviriye gitmez.
+  const [categoryTranslations, setCategoryTranslations] = useState({}); // dil -> { "<dil>\n<ad>": çeviri }
+  const categoryLabelOf = useCallback(
+    (desc) => {
+      if (!desc) return "";
+      if (desc.fixed) return categoryLabel(desc.name);
+      const tr = desc.lang !== language ? (categoryTranslations[language] || {})[`${desc.lang}\n${desc.name}`] : null;
+      const base = tr || desc.name;
+      if (desc.ref && desc.ref.uid !== categoryCtx.me.uid) {
+        return `${base} (${memberNameByUid[desc.ref.uid] || desc.ref.by || t("categories.someone")})`;
+      }
+      return base;
+    },
+    [categoryLabel, categoryTranslations, language, categoryCtx, memberNameByUid, t]
+  );
+  const categoriesAskedRef = useRef({});
+  useEffect(() => {
+    if (!authUser) return;
+    const asked = categoriesAskedRef.current[language] || (categoriesAskedRef.current[language] = new Set());
+    const needed = new Set();
+    customCategories.forEach((c) => c.lang !== language && needed.add(`${c.lang}\n${c.name}`));
+    recipes.forEach((r) => {
+      // Bağlı ya da bağsız her özel kategori (sabitler i18n'den çevrilir).
+      const d = r ? categoryOf(r, categoryCtx) : null;
+      if (d && !d.fixed && d.lang !== language) needed.add(`${d.lang}\n${d.name}`);
+    });
+    const fresh = [...needed].filter((k) => !asked.has(k));
+    if (!fresh.length) return;
+    const timer = setTimeout(async () => {
+      fresh.forEach((k) => asked.add(k));
+      try {
+        const data = await authedFetch("/api/translate-recipe", { method: "POST", body: { mode: "categories", target: language } });
+        setCategoryTranslations((prev) => ({ ...prev, [language]: { ...(prev[language] || {}), ...((data && data.categories) || {}) } }));
+      } catch (e) {
+        // adlar asıl hâliyle kalır
+      }
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [authUser, language, customCategories, recipes, categoryCtx]);
+  const requestCreateCategory = useCallback((onCreated) => setCategoryModal({ onCreated: onCreated || null }), []);
+  const categoriesContext = useMemo(
+    () => ({
+      optionsFor: categoryOptionsFor,
+      sectionsOf: (list) => categoryOptions(categoryCtx, list),
+      labelOf: categoryLabelOf,
+      describe: describeCategory,
+      requestCreate: requestCreateCategory,
+    }),
+    [categoryOptionsFor, categoryCtx, categoryLabelOf, describeCategory, requestCreateCategory]
+  );
+  // "Aileye taşı veya kopyala": Plus + en az bir aile. Seçenekler tarifin GRUBUNDAN
+  // hesaplanır (bkz. recipeTransfer.js transferOptions): aile kopyası seçiliyken ya da
+  // kopyalamadan sonra da "Taşımayı tamamla"/diğer ailelere kopyala görünür kalır.
+  const transferInfoFor = useCallback(
+    (r) => {
+      if (!r || !isPlus || !families.length) return null;
+      return transferOptions({
+        record: r,
+        copies: copiesOf(r, recipes, PERSONAL),
+        families,
+        personalKey: PERSONAL,
+        familyHasCopy: (familyId, copyId) => (recipeBuckets[familyId] || []).some((x) => x && x.id === copyId),
+        isLocked: isRecipeLocked,
+      });
+    },
+    [isPlus, families, recipes, recipeBuckets, isRecipeLocked]
+  );
+  const canTransferRecipe = useCallback((r) => !!transferInfoFor(r), [transferInfoFor]);
+  // Basılı tutma menüsünden: liste ekranının üstünde küçük pencere (tarif kimliği).
+  const categoryRecipeCount = useCallback(
+    (cat) => recipes.filter((r) => r && describeCategory(r)?.key === `u:${categoryCtx.me.uid}:${cat.id}`).length,
+    [recipes, describeCategory, categoryCtx]
   );
 
   // Bildirime tıklanınca (native pushNotificationActionPerformed ya da web
@@ -1833,25 +2207,28 @@ export default function TarifKutusu() {
   // Her hedef ayrı denenir (bkz. saveTargets.js). Hiçbir yere yazılamadıysa ilk
   // hata fırlatılır (form açık kalır); bazı yerlere yazıldıysa kalanlar için
   // "Tekrar dene" bandı açılır ve true döner (çağıran tarif ekranına geçer).
-  const [partialSave, setPartialSave] = useState(null); // { recipe, failed: [scopeKey], limit }
+  const [partialSave, setPartialSave] = useState(null); // { recipe, saved: [scopeKey], failed: [scopeKey], limit }
   const saveNewRecipe = useCallback(
-    async (recipe, targets) => {
-      const { saved, failed } = await saveRecipeToTargets(recipe, targets, mutateRecipes, PERSONAL);
+    async (recipe, targets, options) => {
+      const { saved, failed } = await saveRecipeToTargets(recipe, targets, mutateRecipes, PERSONAL, options);
       if (!failed.length) {
         setPartialSave(null);
-        return;
+        return saved;
       }
       if (!saved.length) throw failed[0].error;
       const limit = failed.some((f) => f.error?.code === FREE_LIMIT_ERROR_CODE);
       if (limit) setLimitModalOpen(true);
-      setPartialSave({ recipe, failed: failed.map((f) => f.scopeKey), limit });
+      setPartialSave({ recipe, saved, failed: failed.map((f) => f.scopeKey), limit });
+      return saved;
     },
     [mutateRecipes]
   );
 
+  // Aynı tarif nesnesi (aynı id, kullanıcının verdiği ad) yalnızca başarısız
+  // yerlere yeniden yazılır: AI'a gidilmez, başarılı yerde kopya oluşmaz.
   const retryPartialSave = async () => {
     if (!partialSave) return;
-    const { recipe, failed } = partialSave;
+    const { recipe, failed, saved } = partialSave;
     setPartialSave({ ...partialSave, retrying: true });
     const result = await saveRecipeToTargets(recipe, failed, mutateRecipes, PERSONAL);
     if (!result.failed.length) {
@@ -1860,7 +2237,127 @@ export default function TarifKutusu() {
     }
     const limit = result.failed.some((f) => f.error?.code === FREE_LIMIT_ERROR_CODE);
     if (limit) setLimitModalOpen(true);
-    setPartialSave({ recipe, failed: result.failed.map((f) => f.scopeKey), limit });
+    setPartialSave({ recipe, saved: [...saved, ...result.saved], failed: result.failed.map((f) => f.scopeKey), limit });
+  };
+
+  // Paylaşım panelinden başlayan ve bazı (ya da hiçbir) yere yazılamayan job'lar
+  // (sunucu tarifi saklar). "Tekrar dene" AI'sız aynı tarifi yazar.
+  const [jobAttention, setJobAttention] = useState([]); // [{ id, recipeTitle, targets: [{scope, familyId, status, code}] }]
+  const loadJobAttention = useCallback(async () => {
+    if (!auth.currentUser) return;
+    try {
+      const data = await authedFetch("/api/recipe-jobs?attention=1");
+      setJobAttention(Array.isArray(data?.jobs) ? data.jobs : []);
+    } catch (e) {
+      // Uyarı listesi yalnızca kolaylık; alınamazsa bant gösterilmez.
+    }
+  }, []);
+  // Native dinleyiciler (resume / bildirim) bu fonksiyondan önce tanımlı; ref ile çağırır.
+  const jobAttentionLoaderRef = useRef(null);
+  jobAttentionLoaderRef.current = loadJobAttention;
+  const jobTargetKey = (t) => (t.scope === "family" ? t.familyId : PERSONAL);
+  const retryJobAttention = async (job) => {
+    setJobAttention((prev) => prev.map((j) => (j.id === job.id ? { ...j, retrying: true } : j)));
+    try {
+      const data = await authedFetch("/api/recipe-jobs", { method: "POST", body: { action: "retry", jobId: job.id } });
+      const next = data?.job;
+      (next?.targets || []).filter((t) => t.status === "saved").forEach((t) => refreshRecipeBucket(jobTargetKey(t)));
+      const stillFailed = (next?.targets || []).filter((t) => t.status !== "saved");
+      if (stillFailed.some((t) => t.code === FREE_LIMIT_ERROR_CODE)) setLimitModalOpen(true);
+      setJobAttention((prev) =>
+        stillFailed.length ? prev.map((j) => (j.id === job.id ? { ...next, retrying: false } : j)) : prev.filter((j) => j.id !== job.id)
+      );
+    } catch (e) {
+      setJobAttention((prev) => prev.map((j) => (j.id === job.id ? { ...j, retrying: false } : j)));
+      showSaveError(e);
+    }
+  };
+  const dismissJobAttention = (job) => {
+    setJobAttention((prev) => prev.filter((j) => j.id !== job.id));
+    authedFetch("/api/recipe-jobs", { method: "POST", body: { action: "dismiss", jobId: job.id } }).catch(() => {});
+  };
+  useEffect(() => {
+    if (!authUid) {
+      setJobAttention([]);
+      return;
+    }
+    loadJobAttention();
+  }, [authUid, loadJobAttention]);
+
+  // Kişisel tarifi aileye/ailelere taşı ya da kopyala (bkz. recipeTransfer.js).
+  // Kayıtlı nesne (görünüm/çeviri değil) kullanılır; aile yetkisi sunucuda.
+  // Kayıttan sonra açılan kopya: kişisele yazıldıysa o, değilse ilk aile kopyası
+  // (her aile kopyası kendi kimliğiyle bağımsız; bkz. shared/recipeIds.js).
+  const openedRecipeId = (recipe, saved) => {
+    const list = saved && saved.length ? saved : [PERSONAL];
+    return savedRecipeId(recipe, list.includes(PERSONAL) ? PERSONAL : list[0], PERSONAL);
+  };
+
+  const placeName = (scopeKey) => (scopeKey === PERSONAL ? t("saveTarget.personal") : familyNameById[scopeKey] || t("common.family"));
+
+  // Kişisel kaydı kaldırmadan önce aile kopyası sunucudan TAZE okunur: kopya gerçekten
+  // var ve bu hesap o aileye (Plus + üyelik) hâlâ erişebiliyor mu. Önbellek kullanılmaz.
+  const verifyFamilyCopy = useCallback(async (familyId, copyId) => {
+    const { status, body } = await dataRequest("GET", { query: { bucket: "recipes", scope: "family", familyId } });
+    if (status !== 200 || !body) return false;
+    let list;
+    try {
+      list = JSON.parse(body.value || "[]");
+    } catch {
+      return false;
+    }
+    dataStore.refresh("recipes", familyId);
+    return Array.isArray(list) && list.some((r) => r && r.id === copyId);
+  }, []);
+  const activeIdRef = useRef(activeId);
+  activeIdRef.current = activeId;
+  // info: transferOptions sonucu (kaynak kopya, asıl kimlik, taşınabilir mi).
+  const handleTransfer = async (info, familyIds, mode) => {
+    if (!info) throw new Error(t("transfer.notPersonal"));
+    if (mode === "move" && !info.canMove) throw new Error(t("transfer.notPersonal"));
+    const raw = (recipeBuckets[info.sourceScope] || []).find((r) => r.id === info.sourceId);
+    if (!raw) throw new Error(t("transfer.notPersonal"));
+    // d2254df döneminden kalan bağsız (categoryRef'siz) özel kategoride bağ, kopyaya
+    // sahibinin kategorisi olarak yazılır: diğer üyeler "Çorbalar (Emre)" görsün.
+    const desc = describeCategory(raw);
+    const recipe = !raw.categoryRef && desc && desc.ref && desc.mine ? { ...raw, categoryRef: { ...desc.ref } } : raw;
+    const id = info.sourceId;
+    // Taşınırken açık ekran bu tarifse, kişisel kayıt kalkmadan ÖNCE aile kopyasına geçer
+    // (yoksa "açık tarif kayboldu" koruması listeye döner). Liste penceresinden yapılan
+    // taşıma açık ekrana dokunmaz. Kaldırma başarısız olursa kişisele geri döner.
+    const wasActive = activeIdRef.current === id;
+    const out = await transferRecipe({
+      recipe,
+      baseId: info.baseId,
+      familyIds,
+      mode,
+      mutate: mutateRecipes,
+      verify: verifyFamilyCopy,
+      personalKey: PERSONAL,
+      // flushSync: kova değişikliği eşzamanlı çizildiği için geçiş ondan önce kesinleşmeli.
+      beforeRemove: (familyId) => wasActive && flushSync(() => setActiveId(familyCopyId(info.baseId, familyId))),
+    });
+    if (mode === "move" && !out.removedFromPersonal && wasActive) setActiveId(id);
+    return out;
+  };
+
+  // Ortak tarif adı (bkz. src/recipeTitles.js): yazılabilen bütün kopyalara uygulanır;
+  // kilitli ya da yazılamayan kopyalar bantta gösterilir, yalnızca onlar yeniden denenir.
+  const [renameIssue, setRenameIssue] = useState(null); // { groupId, title, failed: [{id, scopeKey}], locked: [scopeKey], retrying }
+  const applyTitle = async (record, title, { skipIds = [] } = {}) => {
+    const { targets, locked } = titleTargets(record, recipes, { personalKey: PERSONAL, isLocked: isRecipeLocked });
+    const todo = targets.filter((x) => !skipIds.includes(x.id));
+    const { failed } = await writeTitle(todo, title, mutateRecipes);
+    const groupId = groupIdOf(record, PERSONAL);
+    setRenameIssue(failed.length || locked.length ? { groupId, title, failed: failed.map(({ id, scopeKey }) => ({ id, scopeKey })), locked } : null);
+    return failed;
+  };
+  const retryRename = async () => {
+    if (!renameIssue || !renameIssue.failed.length) return;
+    const issue = renameIssue;
+    setRenameIssue({ ...issue, retrying: true });
+    const { failed } = await writeTitle(issue.failed, issue.title, mutateRecipes);
+    setRenameIssue(failed.length || issue.locked.length ? { ...issue, retrying: false, failed: failed.map(({ id, scopeKey }) => ({ id, scopeKey })), retried: true } : null);
   };
 
   // Kayıt hatası: Free sınırıysa uyarı penceresi (true döner), değilse genel
@@ -1894,6 +2391,145 @@ export default function TarifKutusu() {
   );
 
   const lastExtractionRef = useRef(null);
+  // AI'ın çıkardığı, henüz kaydedilmemiş tarif: kullanıcı adını değiştirip
+  // kayıt yerlerini seçer. Ad değişikliği AI'a yeniden gitmez.
+  const [extractReview, setExtractReview] = useState(null); // { recipe, title } | null
+  useEffect(() => {
+    // Ekrandan çıkınca inceleme kapanır; aynı girdilerle tekrar çıkarma yine AI'a gitmez (lastExtractionRef).
+    if (view !== "add") setExtractReview(null);
+  }, [view]);
+
+  // --- QR ile tarif paylaşımı (bkz. api/_lib/recipeSharesHandler.js, docs/qr-ve-cevrimdisi.md) ---
+  // Gönderen: tarif detayından QR penceresi. Alıcı: menüden "QR ile tarif ekle" →
+  // kamera (ya da görsel) → "qrImport" ekranı → normal kayıt yolu (AI yok).
+  const [nativeBuild, setNativeBuild] = useState(null);
+  useEffect(() => {
+    if (!isAndroidNative) return;
+    CapacitorApp.getInfo()
+      .then((info) => setNativeBuild(Number(info?.build) || 0))
+      .catch(() => setNativeBuild(0));
+  }, []);
+  const qrCameraAvailable = !isAndroidNative || nativeBuild === null || nativeBuild >= QR_CAMERA_MIN_ANDROID_BUILD;
+
+  const shareSourceOf = (recipe) => {
+    if (!recipe) return null;
+    const scopes = recipe._scopes || [recipe._scope];
+    if (scopes.includes(PERSONAL)) return { scope: "personal", recipeId: recipe.id };
+    const familyId = scopes.find((s) => s && s !== PERSONAL);
+    return familyId ? { scope: "family", familyId, recipeId: recipe.id } : null;
+  };
+
+  const startQrImport = useCallback((token) => {
+    setQrScanOpen(false);
+    setQrImport({ token, status: "loading" });
+    setSaveTargets([PERSONAL]);
+    setView("qrImport");
+    authedFetch(`/api/data?resource=recipe-shares&token=${encodeURIComponent(token)}`)
+      .then((data) => {
+        if (!data || !data.recipe || typeof data.shareId !== "string") throw new Error("invalid");
+        setQrImport((prev) =>
+          prev && prev.token === token
+            ? { token, status: "ready", data, title: data.recipe.title || "", category: data.recipe.category ? describeCategory({ category: data.recipe.category }) : null }
+            : prev
+        );
+      })
+      .catch((e) => {
+        const error = e?.code === "share_unavailable" ? "share.importUnavailable" : e?.code === "rate_limited" ? "share.importRateLimited" : e?.code ? "share.importUnavailable" : "share.importNetwork";
+        setQrImport((prev) => (prev && prev.token === token ? { token, status: "error", error } : prev));
+      });
+  }, [describeCategory]);
+  // Web bağlantısıyla açılırsa (?recipeShare=…): oturum açıldıktan sonra aynı ekran.
+  useEffect(() => {
+    if (pendingShareToken && authUser) {
+      const token = pendingShareToken;
+      setPendingShareToken(null);
+      startQrImport(token);
+    }
+  }, [pendingShareToken, authUser, startQrImport]);
+  useEffect(() => {
+    if (view !== "qrImport") setQrImport(null);
+  }, [view]);
+
+  const qrExisting = useMemo(() => {
+    if (!qrImport || qrImport.status !== "ready") return {};
+    return existingImports(viewBuckets, [PERSONAL, ...families.map((f) => f.id)], qrImport.data.shareId);
+  }, [qrImport, viewBuckets, families]);
+
+  const qrSavingRef = useRef(false);
+  const handleConfirmQrImport = async () => {
+    if (!qrImport || qrImport.status !== "ready" || qrSavingRef.current) return;
+    const targets = saveTargets.filter((k) => !qrExisting[k]);
+    if (!targets.length) return;
+    if (!qrImport.category) {
+      setQrImport((prev) => (prev ? { ...prev, saveError: t("share.needCategory") } : prev));
+      return;
+    }
+    if (targets.includes(PERSONAL) && !isPlus && (recipeBuckets[PERSONAL] || []).length >= FREE_RECIPE_LIMIT) {
+      setLimitModalOpen(true);
+      return;
+    }
+    const { data } = qrImport;
+    const recipe = buildImportedRecipe(data.recipe, {
+      shareId: data.shareId,
+      id: uid(),
+      title: qrImport.title,
+      categoryFields: categoryFields(qrImport.category),
+      addedBy: personName || "",
+    });
+    qrSavingRef.current = true;
+    setQrImport((prev) => (prev ? { ...prev, busy: true, saveError: "" } : prev));
+    try {
+      let saved = [];
+      try {
+        saved = await saveNewRecipe(recipe, targets, { addOnce: (r) => addSharedRecipeOnce(r, data.shareId) });
+      } catch (e) {
+        if (handleSaveFailure(e)) {
+          setQrImport((prev) => (prev ? { ...prev, busy: false } : prev));
+          return;
+        }
+      }
+      setActiveId(openedRecipeId(recipe, saved));
+      setView("detail");
+    } catch (e) {
+      setQrImport((prev) => (prev ? { ...prev, busy: false, saveError: e.message || t("common.genericError") } : prev));
+    } finally {
+      qrSavingRef.current = false;
+    }
+  };
+
+  const handleConfirmExtract = async () => {
+    if (!extractReview) return;
+    setError("");
+    if (saveTargets.includes(PERSONAL) && !isPlus && (recipeBuckets[PERSONAL] || []).length >= FREE_RECIPE_LIMIT) {
+      setLimitModalOpen(true);
+      return;
+    }
+    const title = extractReview.title.replace(/\s+/g, " ").trim() || extractReview.recipe.title;
+    const recipe = { ...extractReview.recipe, title };
+    setBusy(true);
+    try {
+      let saved = [];
+      try {
+        saved = await saveNewRecipe(recipe, saveTargets);
+      } catch (e) {
+        if (handleSaveFailure(e)) return;
+      }
+      lastExtractionRef.current = null;
+      setExtractReview(null);
+      setLink("");
+      setCaption("");
+      setNotes("");
+      setImages([]);
+      setCategory(null);
+      setActiveId(openedRecipeId(recipe, saved));
+      setView("detail");
+    } catch (e) {
+      setError(e.message || t("common.genericError"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleExtract = async () => {
     setError("");
     if (!caption.trim() && !notes.trim() && images.length === 0) {
@@ -1912,14 +2548,14 @@ export default function TarifKutusu() {
     try {
       // Kayıt başarısız olup aynı girdilerle tekrar denenirse AI'a yeniden
       // gidilmez: ilk çıkarılan tarif (aynı id) yeniden kaydedilir.
-      const signature = extractionSignature({ link, caption, notes, images, category, language });
+      const signature = extractionSignature({ link, caption, notes, images, category: category ? category.key : "", language });
       let recipe = lastExtractionRef.current?.signature === signature ? lastExtractionRef.current.recipe : null;
       if (!recipe) {
         const parsed = await extractRecipe({ link, caption, notes, images, language });
         recipe = {
           id: uid(),
           createdAt: Date.now(),
-          category,
+          ...categoryFields(category),
           isFavorite: false,
           addedBy: personName || "",
           ...parsed,
@@ -1927,19 +2563,8 @@ export default function TarifKutusu() {
         };
         lastExtractionRef.current = { signature, recipe };
       }
-      try {
-        await saveNewRecipe(recipe, saveTargets);
-      } catch (e) {
-        if (handleSaveFailure(e)) return;
-      }
-      lastExtractionRef.current = null;
-      setLink("");
-      setCaption("");
-      setNotes("");
-      setImages([]);
-      setCategory("");
-      setActiveId(recipe.id);
-      setView("detail");
+      // Kaydetmeden önce: ad ve kayıt yerleri (bkz. ExtractReview).
+      setExtractReview({ recipe, title: recipe.title || "" });
     } catch (e) {
       setError(e.message || t("common.genericError"));
     } finally {
@@ -2004,10 +2629,12 @@ export default function TarifKutusu() {
     saveErrorTimerRef.current = setTimeout(() => setSaveErrorToast(""), 4000);
   };
 
+  // Ad bütün kopyalarda ortak (kişisel + yazılabilen aile kopyaları).
   const handleRename = async (id, newTitle) => {
     const trimmed = newTitle.trim();
-    if (!trimmed) return;
-    await applyToAllScopes(id, (r) => ({ ...r, title: trimmed })).catch(showSaveError);
+    const record = recipes.find((r) => r.id === id);
+    if (!trimmed || !record) return;
+    await applyTitle(record, trimmed);
   };
 
   // Niyet, kullanıcının gördüğü duruma göre sabitlenir ("favori yap" /
@@ -2019,29 +2646,40 @@ export default function TarifKutusu() {
     await applyToAllScopes(id, (r) => ({ ...r, isFavorite: nextFavorite })).catch(showSaveError);
   };
 
-  const handleChangeCategory = async (id, newCategory) => {
-    await applyToAllScopes(id, (r) => ({ ...r, category: newCategory })).catch(showSaveError);
+  const handleChangeCategory = async (id, desc) => {
+    await applyToAllScopes(id, (r) => ({ ...r, ...categoryFields(desc) })).catch(showSaveError);
   };
 
+  const manualSavingRef = useRef(false);
   const handleManualSave = async (data) => {
+    // Aynı anda ikinci kayıt başlamaz (editördeki kilidin yanında ikinci güvence):
+    // her çağrı yeni kimlik ürettiği için çift basış iki ayrı tarif yazıyordu.
+    if (manualSavingRef.current) return;
+    manualSavingRef.current = true;
     // Elle yazılan tarifin içerik dili: yazıldığı sıradaki uygulama dili.
     const recipe = { id: uid(), createdAt: Date.now(), isFavorite: false, addedBy: personName || "", content_lang: language, ...data };
+    let saved = [];
     try {
-      await saveNewRecipe(recipe, saveTargets);
+      saved = await saveNewRecipe(recipe, saveTargets);
     } catch (e) {
       if (handleSaveFailure(e)) return;
+    } finally {
+      manualSavingRef.current = false;
     }
     setManualPrefill(null);
-    setActiveId(recipe.id);
+    setActiveId(openedRecipeId(recipe, saved));
     setView("detail");
   };
 
+  // İçerik yalnızca bu kopyaya; ad değiştiyse diğer kopyalara da (ortak ad).
   const handleEditSave = async (id, data) => {
+    const record = recipes.find((r) => r.id === id);
     try {
       await applyToAllScopes(id, (r) => ({ ...r, ...data }));
     } catch (e) {
       throw new Error(saveErrorMessage(e, t));
     }
+    if (record && data.title && data.title !== record.title) await applyTitle(record, data.title, { skipIds: [id] });
     setView("detail");
   };
 
@@ -2063,7 +2701,7 @@ export default function TarifKutusu() {
       id: uid(),
       createdAt: Date.now(),
       title: clean.title,
-      category: category || DEFAULT_PANTRY_CATEGORY,
+      ...(category ? categoryFields(category) : { category: DEFAULT_PANTRY_CATEGORY }),
       link: "",
       ingredients: clean.ingredients.map((i) => ({ name: i.name, amount: i.amount })),
       instructions: clean.instructions,
@@ -2118,6 +2756,8 @@ export default function TarifKutusu() {
   // açılmaz: hepsi `active` üzerinden çalışıyor.
   const activeCandidate = recipes.find((r) => r.id === activeId);
   const active = activeCandidate && !isRecipeLocked(activeCandidate) ? activeCandidate : undefined;
+  // Açık tarifin bütün kopyaları (kişisel + aile; türetilmiş kimlikle, adla değil).
+  const activeCopies = useMemo(() => (active ? copiesOf(active, recipes, PERSONAL) : []), [active, recipes]);
 
   // Tarif açıkken kilitlenirse (ör. Plus kapandı) boş ekranda kalınmasın.
   // Açık tarif tamamen kaybolursa da (ör. aileden çıkarıldın, aile silindi)
@@ -2206,7 +2846,6 @@ export default function TarifKutusu() {
   const displayRecipes = useMemo(() => recipes.map(localizeForDisplay), [recipes, localizeForDisplay]);
   // Alışveriş listesi ve "Elimde Bunlar Var" malzemeyle çalışır; kilitli aile
   // kartlarının malzemesi zaten yok, hiç gösterilmezler.
-  const accessibleRecipes = useMemo(() => recipes.filter((r) => !r._lockedFamily), [recipes]);
   const accessibleDisplayRecipes = useMemo(() => displayRecipes.filter((r) => !r._lockedFamily), [displayRecipes]);
   const activeDisplay = useMemo(() => localizeForDisplay(active), [active, localizeForDisplay]);
   useEffect(() => {
@@ -2240,6 +2879,7 @@ export default function TarifKutusu() {
   }
 
   return (
+    <CategoriesContext.Provider value={categoriesContext}>
     <div
       style={{
         width: "100%",
@@ -2260,7 +2900,18 @@ export default function TarifKutusu() {
           onDismiss={() => setGuestMerge((g) => (g ? { ...g, dismissed: true } : g))}
         />
       )}
-      <Header view={view} onBack={closeActiveScreen} authUser={authUser} onSignOut={handleSignOut} onOpenMenu={() => setMenuOpen(true)} />
+      <Header
+        view={view}
+        onBack={closeActiveScreen}
+        authUser={authUser}
+        onSignOut={handleSignOut}
+        onOpenMenu={() => setMenuOpen(true)}
+        offline={!!offlineError}
+        onOfflineInfo={() => {
+          clearTimeout(offlineInfoTimer.current);
+          setOfflineInfo("open");
+        }}
+      />
 
       <SideMenu
         open={menuOpen}
@@ -2270,6 +2921,8 @@ export default function TarifKutusu() {
           if (target === "favorites") {
             if (view !== "favorites") listScrollYRef.current = window.scrollY;
             setView(target);
+          } else if (target === "qrScan") {
+            openQrScan();
           } else {
             setModalView(target);
           }
@@ -2326,12 +2979,24 @@ export default function TarifKutusu() {
           <Sidebar
             recipes={displayRecipes}
             loaded={loaded}
-            loadProblems={recipeLoadProblems}
+            loadProblems={
+              offlineError
+                ? { failed: recipeLoadProblems.failed.filter((s) => s !== PERSONAL && !(offlineView && offlineView.buckets[s])), stale: recipeLoadProblems.stale }
+                : recipeLoadProblems
+            }
             onRetryLoad={retryRecipeLoads}
             activeId={activeId}
             isPlus={isPlus}
             familyNameById={familyNameById}
             isRecipeLocked={isRecipeLocked}
+            canTransfer={canTransferRecipe}
+            // Basılı tutma menüsü: tarif ekranına gitmeden, listenin üstünde küçük pencere.
+            onOpenTransfer={(id) => setTransferModal({ id, title: displayRecipes.find((r) => r.id === id)?.title || "" })}
+            onShareQr={(recipe) => {
+              const source = shareSourceOf(recipe);
+              if (source) openShareQr({ title: recipe.title || "", source });
+            }}
+            onNewCategory={() => requestCreateCategory(null)}
             onSelect={(id) => {
               if (isRecipeLocked(id)) return;
               listScrollYRef.current = window.scrollY;
@@ -2397,7 +3062,15 @@ export default function TarifKutusu() {
                 isPlus={isPlus}
                 families={families}
                 onSubmit={handleExtract}
+                onScanQr={openQrScan}
                 onCancel={() => setView("list")}
+                review={extractReview}
+                onReviewTitle={(title) => setExtractReview((prev) => (prev ? { ...prev, title } : prev))}
+                onConfirmReview={handleConfirmExtract}
+                onBackFromReview={() => {
+                  setError("");
+                  setExtractReview(null);
+                }}
               />
             </div>
           )}
@@ -2424,19 +3097,26 @@ export default function TarifKutusu() {
           )}
 
           {view === "edit" && active && (
-            <RecipeEditor
-              heading={t("editor.headingEdit")}
-              initial={active}
-              originalLang={contentLangOf(active)}
-              isPlus={isPlus}
-              families={families}
-              onSave={(data) => handleEditSave(active.id, data)}
-              onCancel={() => setView("detail")}
-            />
+            <div className={screenTransitionClass}>
+              <RecipeEditor
+                heading={t("editor.headingEdit")}
+                initial={active}
+                originalLang={contentLangOf(active)}
+                isPlus={isPlus}
+                families={families}
+                // Birden çok kopyası olan tarifte yalnızca bu kayıt değişir; bunu açıkça söyle.
+                editingPlace={activeCopies.length > 1 ? scopeLabels(active, familyNameById, t).join(" + ") : null}
+                onSave={(data) => handleEditSave(active.id, data)}
+                onCancel={closeActiveScreen}
+              />
+            </div>
           )}
 
           {view === "detail" && active && (
             <div className={screenTransitionClass}>
+              {renameIssue && renameIssue.groupId === groupIdOf(active, PERSONAL) && (
+                <RenameIssueBanner issue={renameIssue} placeName={placeName} onRetry={retryRename} onDismiss={() => setRenameIssue(null)} />
+              )}
               <RecipeDetail
                 recipe={activeDisplay}
                 onRetryTranslation={() => requestTranslation(active, { force: true })}
@@ -2449,6 +3129,13 @@ export default function TarifKutusu() {
                 onAddToShopping={() => addRecipeToShoppingList(active)}
                 onSendNotification={() => handleSendNotification(active)}
                 onStartCooking={() => setView("cook")}
+                onShareQr={shareSourceOf(active) ? () => openShareQr({ title: active.title || "", source: shareSourceOf(active) }) : null}
+                // Grubun kişisel kopyasından (seçili kopya aile kopyası olsa da) hesaplanır;
+                // kopyası olan aileler "kopyası var" ile kalır ("taşımayı tamamla").
+                transferInfo={transferInfoFor(active)}
+                onTransfer={(info, familyIds, mode) => handleTransfer(info, familyIds, mode)}
+                copies={activeCopies.map((c) => ({ id: c.id, label: scopeLabels(c, familyNameById, t).join(" + ") }))}
+                onSelectCopy={(id) => setActiveId(id)}
               />
             </div>
           )}
@@ -2475,15 +3162,38 @@ export default function TarifKutusu() {
           {view === "pantry" && (
             <div className={screenTransitionClass}>
               <PantryFinder
-                recipes={accessibleRecipes}
+                recipes={accessibleDisplayRecipes}
                 isPlus={isPlus}
                 families={families}
+                familyNameById={familyNameById}
                 isRecipeLocked={isRecipeLocked}
                 onSelectRecipe={openRecipe}
-                onOpenPlus={() => setModalView("plus")}
                 onSaveSuggestion={handleSavePantrySuggestion}
                 pantryModalOpenRef={pantryModalOpenRef}
                 pantryModalCloseRef={pantryModalCloseRef}
+              />
+            </div>
+          )}
+
+          {view === "qrImport" && qrImport && (
+            <div className={screenTransitionClass}>
+              <QrImportView
+                state={qrImport}
+                existing={qrExisting}
+                placeName={placeName}
+                onTitle={(title) => setQrImport((prev) => (prev ? { ...prev, title } : prev))}
+                onCategory={(category) => setQrImport((prev) => (prev ? { ...prev, category, saveError: "" } : prev))}
+                saveTargets={saveTargets}
+                setSaveTargets={setSaveTargets}
+                isPlus={isPlus}
+                families={families}
+                onConfirm={handleConfirmQrImport}
+                onRetry={() => startQrImport(qrImport.token)}
+                onScanAgain={openQrScan}
+                onOpenExisting={(id) => {
+                  setActiveId(id);
+                  setView("detail");
+                }}
               />
             </div>
           )}
@@ -2501,6 +3211,30 @@ export default function TarifKutusu() {
           )}
         </main>
       </div>
+
+      {qrScanOpen && (
+        <QrScanner
+          onToken={startQrImport}
+          onClose={closeQrScan}
+          closing={qrScanClosing}
+          cameraAvailable={qrCameraAvailable}
+          currentOrigin={window.location.origin}
+        />
+      )}
+
+      {offlineError && offlineInfo && (
+        <OfflineInfoSheet
+          closing={offlineInfo === "closing"}
+          savedAt={offlineView ? offlineView.buckets.personal.savedAt : null}
+          serverDown={Number.isInteger(offlineError.status)}
+          onRetry={() => {
+            retryRecipeLoads();
+            closeOfflineInfo();
+          }}
+          onClose={closeOfflineInfo}
+        />
+      )}
+      {shareQrFor && <ShareQrSheet title={shareQrFor.title} source={shareQrFor.source} closing={shareQrClosing} onClose={closeShareQr} />}
 
       {modalView === "families" && (
         <ModalSheet title={t("menu.families")} onClose={closeModal} closing={modalClosing}>
@@ -2725,52 +3459,26 @@ export default function TarifKutusu() {
       )}
 
       {partialSave && !undoState && (
-        <div
-          role="alert"
-          style={{
-            position: "fixed",
-            left: "50%",
-            bottom: "20px",
-            transform: "translateX(-50%)",
-            display: "flex",
-            alignItems: "center",
-            flexWrap: "wrap",
-            gap: "10px",
-            maxWidth: "calc(100vw - 32px)",
-            background: COLORS.forestDark,
-            color: "#F3EFE6",
-            padding: "12px 16px",
-            borderRadius: "10px",
-            boxShadow: "0 6px 20px rgba(0,0,0,0.25)",
-            zIndex: 51,
-            fontSize: "14px",
-          }}
-        >
-          <AlertCircle size={16} style={{ flexShrink: 0 }} />
-          <span>
-            {t("save.partialFailed", {
-              places: partialSave.failed.map((k) => (k === PERSONAL ? t("saveTarget.personal") : familyNameById[k] || t("common.family"))).join(", "),
-            })}
-          </span>
-          {!partialSave.limit && (
-            <button
-              type="button"
-              onClick={retryPartialSave}
-              disabled={partialSave.retrying}
-              style={{ background: "transparent", border: `1px solid ${COLORS.mustard}`, color: COLORS.mustard, borderRadius: "8px", padding: "4px 10px", fontWeight: 700, cursor: "pointer" }}
-            >
-              {t("common.retry")}
-            </button>
-          )}
-          <button
-            type="button"
-            aria-label={t("common.close")}
-            onClick={() => setPartialSave(null)}
-            style={{ background: "transparent", border: "none", color: "#F3EFE6", cursor: "pointer", padding: "4px" }}
-          >
-            <X size={16} />
-          </button>
-        </div>
+        <SaveResultBanner
+          title={partialSave.recipe?.title}
+          saved={partialSave.saved.map(placeName)}
+          failed={partialSave.failed.map(placeName)}
+          retrying={partialSave.retrying}
+          onRetry={partialSave.limit ? null : retryPartialSave}
+          onClose={() => setPartialSave(null)}
+        />
+      )}
+
+      {!partialSave && !undoState && jobAttention.length > 0 && (
+        <SaveResultBanner
+          title={jobAttention[0].recipeTitle}
+          fromShare
+          saved={jobAttention[0].targets.filter((x) => x.status === "saved").map((x) => placeName(jobTargetKey(x)))}
+          failed={jobAttention[0].targets.filter((x) => x.status !== "saved").map((x) => placeName(jobTargetKey(x)))}
+          retrying={jobAttention[0].retrying}
+          onRetry={() => retryJobAttention(jobAttention[0])}
+          onClose={() => dismissJobAttention(jobAttention[0])}
+        />
       )}
 
       {undoState && (
@@ -2821,12 +3529,59 @@ export default function TarifKutusu() {
           </button>
         </div>
       )}
+
+      {transferModal && (
+        <TransferModal
+          title={transferModal.title}
+          info={transferInfoFor(recipes.find((r) => r.id === transferModal.id))}
+          familyNameById={familyNameById}
+          onTransfer={handleTransfer}
+          onClose={() => setTransferModal(null)}
+        />
+      )}
+
+      {categoryModal && (
+        <CategoryCreateModal
+          customCategories={customCategories}
+          recipeCountOf={categoryRecipeCount}
+          onCreate={async (name) => {
+            const profile = await categoryRequest("addCategory", { name, lang: language });
+            const created = profile && profile.created;
+            const onCreated = categoryModal.onCreated;
+            setCategoryModal(null);
+            if (onCreated && created) {
+              onCreated(categoryOf({ category: created.name, categoryRef: { id: created.id, uid: categoryCtx.me.uid, lang: created.lang } }, { ...categoryCtx, mine: [created] }));
+            }
+          }}
+          onRemove={(cat) => categoryRequest("removeCategory", { id: cat.id })}
+          onClose={() => setCategoryModal(null)}
+        />
+      )}
     </div>
+    </CategoriesContext.Provider>
   );
 }
 
-function Header({ view, onBack, authUser, onSignOut, onOpenMenu }) {
+function Header({ view, onBack, authUser, onSignOut, onOpenMenu, offline, onOfflineInfo }) {
   const { t } = useLanguage();
+  // İnternet yokken menü düğmesindeki şef şapkası yerine "internet yok" simgesi;
+  // basılı tutunca açıklama penceresi açılır (kısa dokunuş menüyü açmaya devam eder).
+  const pressRef = useRef({ timer: null, fired: false });
+  const startPress = () => {
+    if (!offline) return;
+    pressRef.current.fired = false;
+    clearTimeout(pressRef.current.timer);
+    pressRef.current.timer = setTimeout(() => {
+      pressRef.current.fired = true;
+      try {
+        if (navigator.vibrate) navigator.vibrate(20);
+      } catch (e) {
+        // titreşim yoksa geç
+      }
+      onOfflineInfo?.();
+    }, 450);
+  };
+  const cancelPress = () => clearTimeout(pressRef.current.timer);
   return (
     <header style={{ width: "100%", background: COLORS.forest, position: "relative" }}>
       <div
@@ -2880,11 +3635,23 @@ function Header({ view, onBack, authUser, onSignOut, onOpenMenu }) {
             </button>
           ) : (
             <button
-              onClick={onOpenMenu}
-              aria-label={t("header.openMenu")}
-              style={{ padding: "9px", borderRadius: "9999px", background: COLORS.mustard, border: "none", cursor: "pointer", display: "flex" }}
+              onClick={() => {
+                if (pressRef.current.fired) {
+                  pressRef.current.fired = false;
+                  return;
+                }
+                onOpenMenu();
+              }}
+              onPointerDown={startPress}
+              onPointerUp={cancelPress}
+              onPointerLeave={cancelPress}
+              onPointerCancel={cancelPress}
+              onContextMenu={(e) => offline && e.preventDefault()}
+              aria-label={offline ? `${t("header.openMenu")} · ${t("offline.badge")}` : t("header.openMenu")}
+              title={offline ? t("offline.badge") : undefined}
+              style={{ padding: "9px", borderRadius: "9999px", background: COLORS.mustard, border: "none", cursor: "pointer", display: "flex", WebkitTouchCallout: "none", userSelect: "none", touchAction: "manipulation" }}
             >
-              <ChefHat size={17} color={COLORS.forestDark} />
+              {offline ? <WifiOff size={17} color={COLORS.forestDark} /> : <ChefHat size={17} color={COLORS.forestDark} />}
             </button>
           )}
           <div>
@@ -2926,6 +3693,7 @@ function SideMenu({ open, onClose, isPlus, onNavigate }) {
   const items = [
     { key: "account", label: t("menu.account"), icon: UserCircle },
     { key: "favorites", label: t("menu.favorites"), icon: Star },
+    { key: "qrScan", label: t("share.menuScan"), icon: ScanLine },
     { key: "families", label: t("menu.families"), icon: Users },
     { key: "plus", label: t("menu.plus"), icon: Crown },
     { key: "settings", label: t("menu.settings"), icon: Settings },
@@ -3357,7 +4125,8 @@ function scopeLabels(recipe, familyNameById, t) {
   return scopes.map((s) => (s === PERSONAL ? t("common.personal") : familyNameById?.[s] || t("families.fallbackName")));
 }
 
-function Sidebar({ recipes, loaded, loadProblems, onRetryLoad, activeId, isPlus, familyNameById, isRecipeLocked, onSelect, onOpenPlus, onAdd, onManual, onPantry, onShopping, onToggleFavorite, onDelete, onSendNotification }) {
+function Sidebar({ recipes, loaded, loadProblems, onRetryLoad, activeId, isPlus, familyNameById, isRecipeLocked, canTransfer, onOpenTransfer, onShareQr, onNewCategory, onSelect, onOpenPlus, onAdd, onManual, onPantry, onShopping, onToggleFavorite, onDelete, onSendNotification }) {
+  const { sectionsOf, labelOf, describe } = React.useContext(CategoriesContext);
   const { t, language, categoryLabel } = useLanguage();
   const personalLoadFailed = !!loadProblems && loadProblems.failed.includes(PERSONAL);
   const failedFamilyNames = (loadProblems?.failed || []).filter((s) => s !== PERSONAL).map((s) => familyNameById[s] || s);
@@ -3367,12 +4136,31 @@ function Sidebar({ recipes, loaded, loadProblems, onRetryLoad, activeId, isPlus,
   const [favOpen, setFavOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [longPressId, setLongPressId] = useState(null);
+  // Basılı tutma menüsü açıkken menünün dışında herhangi bir yere dokunmak onu kapatır.
+  useEffect(() => {
+    if (!longPressId) return undefined;
+    const onDown = (e) => {
+      if (!(e.target instanceof Element) || !e.target.closest("[data-longpress-menu]")) setLongPressId(null);
+    };
+    document.addEventListener("pointerdown", onDown, true);
+    return () => document.removeEventListener("pointerdown", onDown, true);
+  }, [longPressId]);
   const [quickNotify, setQuickNotify] = useState({ id: null, status: "idle", message: "" }); // status: "idle" | "sending" | "done" | "empty" | "error"
   const pressTimerRef = useRef(null);
   const longPressFiredRef = useRef(false);
 
-  const startPress = (r) => {
-    if (!isFamilyRecipeScope(r)) return;
+  // Basılı tutma menüsü: aile tarifinde "Canının çektiğini bildir", kişisel kopyası
+  // taşınabilen tarifte "Aileye taşı veya kopyala" (Plus + aile + kilitsiz).
+  const menuFor = (g) => ({
+    notifyRecipe: g.members.find((m) => isFamilyRecipeScope(m)) || null,
+    transferRecipe: g.members.find((m) => canTransfer?.(m)) || null,
+    // QR ile paylaş: kişisel kopya varsa o, yoksa kartın ilk kopyası.
+    shareRecipe: onShareQr ? g.members.find((m) => !isFamilyRecipeScope(m)) || g.primary : null,
+  });
+  const startPress = (g) => {
+    const m = menuFor(g);
+    if (!m.notifyRecipe && !m.transferRecipe && !m.shareRecipe) return;
+    const r = g.primary;
     longPressFiredRef.current = false;
     pressTimerRef.current = setTimeout(() => {
       longPressFiredRef.current = true;
@@ -3410,21 +4198,52 @@ function Sidebar({ recipes, loaded, loadProblems, onRetryLoad, activeId, isPlus,
   const q = query.trim().toLocaleLowerCase("tr");
   const matches = (r) => [r.title, r._origTitle].some((x) => (x || "").toLocaleLowerCase("tr").includes(q));
 
-  const byCategory = (cat) => recipes.filter((r) => (r.category || "Diğer") === cat && (!isSearching || matches(r)));
-  const favorites = recipes.filter((r) => r.isFavorite && (!isSearching || matches(r)));
-  const uncategorized = recipes.filter((r) => !CATEGORIES.includes(r.category) && (!isSearching || matches(r)));
+  // Bölümler: 5 sabit kategori, kullanıcının kendi kategorileri, sonra tariflerde
+  // geçen diğer kategoriler (ör. aile üyesinin "Çorbalar (Emre)"si) — kimlikle
+  // ayrılır, adla değil. Kategorisiz tarifler "Diğer".
+  // Aynı tarifin kişisel ve aile kopyaları aynı bölümdeyse TEK kart (bkz. src/recipeGroups.js).
+  const sections = sectionsOf(recipes);
+  const keyOf = (r) => describe(r)?.key || null;
+  const group = (list) => groupCopies(list, { personalKey: PERSONAL });
+  const byCategory = (cat) => group(recipes.filter((r) => keyOf(r) === cat.key && (!isSearching || matches(r))));
+  const favorites = group(recipes.filter((r) => r.isFavorite && (!isSearching || matches(r))));
+  const uncategorized = group(recipes.filter((r) => !keyOf(r) && (!isSearching || matches(r))));
   const listExpanded = isSearching ? true : listOpen;
 
-  const renderRecipeButton = (r) => {
+  const renderRecipeButton = (g) => {
+    const r = g.primary;
     const locked = !!isRecipeLocked?.(r);
-    const isActive = !locked && activeId === r.id;
-    const isFam = isFamilyRecipeScope(r);
-    const notifyOpen = isFam && longPressId === r.id;
-    const notifyStatus = quickNotify.id === r.id ? quickNotify.status : "idle";
+    const isActive = !locked && g.members.some((m) => m.id === activeId);
+    const menu = locked ? { notifyRecipe: null, transferRecipe: null, shareRecipe: null } : menuFor(g);
+    const hasMenu = !!(menu.notifyRecipe || menu.transferRecipe || menu.shareRecipe);
+    const menuOpen = hasMenu && longPressId === r.id;
+    const notifyTarget = menu.notifyRecipe;
+    const notifyStatus = notifyTarget && quickNotify.id === notifyTarget.id ? quickNotify.status : "idle";
+    // Kartta bulunduğu bütün yerler; kişisel tek başına yazılmaz (varsayılan).
+    const placeLabels = [...new Set(g.members.flatMap((m) => scopeLabels(m, familyNameById, t)))];
+    const shownPlaces = g.members.length > 1 ? placeLabels : placeLabels.filter((l) => l !== t("common.personal"));
+    // Basılı tutma menüsündeki her seçenek satır genişliğinde, çerçeveli bir kutu:
+    // yazının yanına/sağına dokunmak da seçeneği açar (tek elle kullanım).
+    const menuButton = {
+      display: "flex",
+      alignItems: "center",
+      gap: "8px",
+      width: "100%",
+      minHeight: "42px",
+      boxSizing: "border-box",
+      padding: "8px 12px",
+      borderRadius: "10px",
+      border: `1px solid ${COLORS.line}`,
+      background: COLORS.paper,
+      fontSize: "13px",
+      fontWeight: 600,
+      cursor: "pointer",
+      textAlign: "left",
+    };
     return (
-      <div key={r.id} style={{ borderRadius: "6px", overflow: "hidden" }}>
+      <div key={g.key} style={{ borderRadius: "6px", overflow: "hidden" }}>
         <div
-          onPointerDown={() => !locked && startPress(r)}
+          onPointerDown={() => !locked && startPress(g)}
           onPointerUp={cancelPress}
           onPointerLeave={cancelPress}
           onPointerCancel={cancelPress}
@@ -3467,11 +4286,8 @@ function Sidebar({ recipes, loaded, loadProblems, onRetryLoad, activeId, isPlus,
             <div style={{ fontSize: "13px", fontWeight: 500, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
               {r.title || t("common.untitledRecipe")}
             </div>
-            <div style={{ fontSize: "11px", marginTop: "2px", color: isActive ? "#C9C2AE" : COLORS.inkSoft }}>
-              {(() => {
-                const labels = scopeLabels(r, familyNameById, t).filter((l) => l !== t("common.personal"));
-                return labels.length > 0 ? `${labels.join(" + ")} · ` : "";
-              })()}
+            <div style={{ fontSize: "11px", marginTop: "2px", color: isActive ? "#C9C2AE" : COLORS.inkSoft, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              {shownPlaces.length > 0 ? `${shownPlaces.join(" + ")} · ` : ""}
               {r.addedBy ? `${r.addedBy} · ` : ""}
               {new Date(r.createdAt).toLocaleDateString(language === "en" ? "en-US" : "tr-TR")}
             </div>
@@ -3496,7 +4312,9 @@ function Sidebar({ recipes, loaded, loadProblems, onRetryLoad, activeId, isPlus,
               />
             </button>
           )}
-          {!r._lockedFamily && (
+          {/* Birden çok kopyalı kartta silme yok: hangi kopyanın silineceği tarif
+              ekranında seçilir (yanlışlıkla diğer kopya silinmesin). */}
+          {!r._lockedFamily && g.members.length === 1 && (
           <button
             onClick={(e) => {
               e.stopPropagation();
@@ -3509,58 +4327,70 @@ function Sidebar({ recipes, loaded, loadProblems, onRetryLoad, activeId, isPlus,
           </button>
           )}
         </div>
-        {isFam && (
-          <div style={{ display: "grid", gridTemplateRows: notifyOpen ? "1fr" : "0fr", transition: "grid-template-rows 220ms ease" }}>
+        {hasMenu && (
+          <div style={{ display: "grid", gridTemplateRows: menuOpen ? "1fr" : "0fr", transition: "grid-template-rows 220ms ease" }}>
             <div style={{ overflow: "hidden" }}>
               <div
+                data-longpress-menu=""
                 style={{
                   display: "flex",
-                  alignItems: "center",
+                  alignItems: "flex-start",
                   gap: "8px",
-                  padding: "6px 8px 8px",
+                  padding: "8px",
                   marginTop: "2px",
                   borderRadius: "6px",
                   border: `1px solid ${COLORS.line}`,
                   background: COLORS.panel,
                 }}
               >
-                <button
-                  onClick={() => handleQuickNotify(r)}
-                  disabled={notifyStatus === "sending"}
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: "6px",
-                    padding: "6px 10px",
-                    borderRadius: "9999px",
-                    border: "none",
-                    background: "transparent",
-                    color:
-                      notifyStatus === "error" ? COLORS.danger : notifyStatus === "empty" ? COLORS.mustardDark : notifyStatus === "done" ? COLORS.forest : COLORS.mustardDark,
-                    fontSize: "12px",
-                    fontWeight: 600,
-                    cursor: notifyStatus === "sending" ? "default" : "pointer",
-                    opacity: notifyStatus === "sending" ? 0.5 : 1,
-                  }}
-                >
-                  {notifyStatus === "sending" ? (
-                    <Loader2 size={15} className="spin" />
-                  ) : notifyStatus === "done" ? (
-                    <Check size={15} />
-                  ) : (
-                    <Bell size={15} />
+                <div style={{ display: "flex", flexDirection: "column", alignItems: "stretch", gap: "6px", flex: 1, minWidth: 0 }}>
+                  {notifyTarget && (
+                    <button
+                      onClick={() => handleQuickNotify(notifyTarget)}
+                      disabled={notifyStatus === "sending"}
+                      style={{
+                        ...menuButton,
+                        color:
+                          notifyStatus === "error" ? COLORS.danger : notifyStatus === "empty" ? COLORS.mustardDark : notifyStatus === "done" ? COLORS.forest : COLORS.mustardDark,
+                        cursor: notifyStatus === "sending" ? "default" : "pointer",
+                        opacity: notifyStatus === "sending" ? 0.5 : 1,
+                      }}
+                    >
+                      {notifyStatus === "sending" ? (
+                        <Loader2 size={15} className="spin" />
+                      ) : notifyStatus === "done" ? (
+                        <Check size={15} />
+                      ) : (
+                        <Bell size={15} />
+                      )}
+                      {notifyStatus === "idle" || notifyStatus === "sending" ? t("sidebar.notifyFamily") : quickNotify.message}
+                    </button>
                   )}
-                  {notifyStatus === "idle" || notifyStatus === "sending"
-                    ? t("sidebar.notifyFamily")
-                    : quickNotify.message}
-                </button>
-                <button
-                  onClick={() => setLongPressId(null)}
-                  aria-label={t("common.close")}
-                  style={{ marginLeft: "auto", padding: "6px", background: "transparent", border: "none", color: COLORS.inkSoft, cursor: "pointer" }}
-                >
-                  <X size={13} />
-                </button>
+                  {menu.transferRecipe && (
+                    <button
+                      onClick={() => {
+                        setLongPressId(null);
+                        onOpenTransfer?.(menu.transferRecipe.id);
+                      }}
+                      style={{ ...menuButton, color: COLORS.ink }}
+                    >
+                      <Users size={15} color={COLORS.ink} />
+                      {t("transfer.open")}
+                    </button>
+                  )}
+                  {menu.shareRecipe && (
+                    <button
+                      onClick={() => {
+                        setLongPressId(null);
+                        onShareQr(menu.shareRecipe);
+                      }}
+                      style={{ ...menuButton, color: COLORS.forest }}
+                    >
+                      <QrCode size={15} color={COLORS.forest} />
+                      {t("share.qrButton")}
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           </div>
@@ -3626,7 +4456,8 @@ function Sidebar({ recipes, loaded, loadProblems, onRetryLoad, activeId, isPlus,
           >
             {t("sidebar.mealsTitle")}{" "}
             {isPlus ? (
-              recipes.length > 0 ? <span style={{ color: COLORS.inkSoft, fontSize: "15px" }}>({recipes.length})</span> : ""
+              // Kart sayısı: aynı tarifin kişisel + aile kopyaları tek kart.
+              recipes.length > 0 ? <span style={{ color: COLORS.inkSoft, fontSize: "15px" }}>({group(recipes).length})</span> : ""
             ) : (
               <span style={{ color: COLORS.inkSoft, fontSize: "15px" }}>
                 {/* Ücretsiz sınır yalnızca kişisel tarifleri sayar (kilitli aile kartları hariç). */}
@@ -3731,14 +4562,14 @@ function Sidebar({ recipes, loaded, loadProblems, onRetryLoad, activeId, isPlus,
                   </div>
                 )}
 
-                {CATEGORIES.map((cat) => {
+                {sections.map((cat) => {
                   const items = byCategory(cat);
                   if (isSearching && items.length === 0) return null;
-                  const catOpen = isSearching ? true : !!openCats[cat];
+                  const catOpen = isSearching ? true : !!openCats[cat.key];
                   return (
-                    <div key={cat} style={{ borderRadius: "8px", border: `1px solid ${COLORS.line}`, overflow: "hidden" }}>
+                    <div key={cat.key} style={{ borderRadius: "8px", border: `1px solid ${COLORS.line}`, overflow: "hidden" }}>
                       <button
-                        onClick={() => toggleCat(cat)}
+                        onClick={() => toggleCat(cat.key)}
                         aria-expanded={catOpen}
                         style={{
                           width: "100%",
@@ -3752,8 +4583,8 @@ function Sidebar({ recipes, loaded, loadProblems, onRetryLoad, activeId, isPlus,
                           textAlign: "left",
                         }}
                       >
-                        <span style={{ fontSize: "13px", fontWeight: 600, color: COLORS.ink }}>
-                          {categoryLabel(cat)} <span style={{ fontWeight: 400, color: COLORS.inkSoft }}>({items.length})</span>
+                        <span style={{ fontSize: "13px", fontWeight: 600, color: COLORS.ink, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          {labelOf(cat)} <span style={{ fontWeight: 400, color: COLORS.inkSoft }}>({items.length})</span>
                         </span>
                         <ChevronDown
                           size={15}
@@ -3838,8 +4669,9 @@ function Sidebar({ recipes, loaded, loadProblems, onRetryLoad, activeId, isPlus,
       </div>
 
 
+      {/* Sıra: "Tarifi Kendin Oluştur" en üstte ve ana (sarı) düğme; "Yeni Tarif Çıkar" onun eski yerinde, beyaz. */}
       <button
-        onClick={onAdd}
+        onClick={onManual}
         style={{
           width: "100%",
           display: "flex",
@@ -3857,12 +4689,12 @@ function Sidebar({ recipes, loaded, loadProblems, onRetryLoad, activeId, isPlus,
           marginTop: "24px",
         }}
       >
-        <Plus size={16} strokeWidth={2.5} />
-        {t("sidebar.addRecipe")}
+        <Pencil size={15} strokeWidth={2.5} />
+        {t("sidebar.createManually")}
       </button>
 
       <button
-        onClick={onManual}
+        onClick={onAdd}
         style={{
           width: "100%",
           display: "flex",
@@ -3880,8 +4712,8 @@ function Sidebar({ recipes, loaded, loadProblems, onRetryLoad, activeId, isPlus,
           marginTop: "8px",
         }}
       >
-        <Pencil size={15} />
-        {t("sidebar.createManually")}
+        <Plus size={16} strokeWidth={2.5} />
+        {t("sidebar.addRecipe")}
       </button>
 
       <button
@@ -3930,6 +4762,29 @@ function Sidebar({ recipes, loaded, loadProblems, onRetryLoad, activeId, isPlus,
         {t("sidebar.pantry")}
       </button>
 
+      <button
+        onClick={onNewCategory}
+        style={{
+          width: "100%",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          gap: "8px",
+          padding: "10px 16px",
+          borderRadius: "8px",
+          fontSize: "14px",
+          fontWeight: 600,
+          background: COLORS.panel,
+          color: COLORS.ink,
+          border: `1px dashed ${COLORS.line}`,
+          cursor: "pointer",
+          marginTop: "8px",
+        }}
+      >
+        <FolderPlus size={16} />
+        {t("sidebar.newCategory")}
+      </button>
+
     </aside>
   );
 }
@@ -3976,6 +4831,385 @@ function EmptyState({ onAdd }) {
         <Plus size={16} strokeWidth={2.5} />
         {t("empty.button")}
       </button>
+    </div>
+  );
+}
+
+// Birden fazla yere kayıtta sonuç: hangi yere yazıldı, hangisine yazılamadı.
+// "Tekrar dene" aynı tarifi (aynı id, aynı ad) yalnızca başarısız yerlere yazar.
+function SaveResultBanner({ title, saved, failed, retrying, onRetry, onClose, fromShare }) {
+  const { t } = useLanguage();
+  return (
+    <div
+      role="alert"
+      style={{
+        position: "fixed",
+        left: "50%",
+        bottom: "calc(20px + env(safe-area-inset-bottom, 0px))",
+        transform: "translateX(-50%)",
+        width: "min(440px, calc(100vw - 32px))",
+        boxSizing: "border-box",
+        background: COLORS.forestDark,
+        color: "#F3EFE6",
+        padding: "12px 14px",
+        borderRadius: "12px",
+        boxShadow: "0 6px 20px rgba(0,0,0,0.25)",
+        zIndex: 51,
+        fontSize: "14px",
+      }}
+    >
+      <div style={{ display: "flex", alignItems: "flex-start", gap: "8px" }}>
+        <AlertCircle size={16} style={{ flexShrink: 0, marginTop: "2px" }} />
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ fontWeight: 700, marginBottom: "4px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+            {fromShare ? t("save.fromShare", { title: title || t("common.untitledRecipe") }) : title || t("common.untitledRecipe")}
+          </div>
+          {saved.length > 0 && (
+            <div style={{ display: "flex", gap: "6px", alignItems: "flex-start" }}>
+              <Check size={14} color={COLORS.mustard} style={{ flexShrink: 0, marginTop: "3px" }} />
+              <span>{t("save.savedTo", { places: saved.join(", ") })}</span>
+            </div>
+          )}
+          <div style={{ display: "flex", gap: "6px", alignItems: "flex-start" }}>
+            <X size={14} color="#F2B8A8" style={{ flexShrink: 0, marginTop: "3px" }} />
+            <span>{t("save.failedTo", { places: failed.join(", ") })}</span>
+          </div>
+        </div>
+        <button
+          type="button"
+          aria-label={t("common.close")}
+          onClick={onClose}
+          style={{ background: "transparent", border: "none", color: "#F3EFE6", cursor: "pointer", padding: "4px", flexShrink: 0 }}
+        >
+          <X size={18} />
+        </button>
+      </div>
+      {onRetry && (
+        <button
+          type="button"
+          onClick={onRetry}
+          disabled={retrying}
+          style={{
+            marginTop: "10px",
+            width: "100%",
+            minHeight: "40px",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: "6px",
+            background: "transparent",
+            border: `1px solid ${COLORS.mustard}`,
+            color: COLORS.mustard,
+            borderRadius: "8px",
+            fontWeight: 700,
+            cursor: retrying ? "default" : "pointer",
+            opacity: retrying ? 0.6 : 1,
+          }}
+        >
+          {retrying ? <Loader2 size={14} className="spin" /> : <RefreshCw size={14} />}
+          {t("save.retryFailed")}
+        </button>
+      )}
+    </div>
+  );
+}
+
+// AI'ın çıkardığı tarif kaydedilmeden önce: ad değiştirilebilir, kayıt yerleri
+// seçilir. Ad değişikliği AI'a yeniden gitmez.
+function ExtractReview({ review, onTitle, saveTargets, setSaveTargets, isPlus, families, busy, error, onConfirm, onBack }) {
+  const { t } = useLanguage();
+  const { recipe } = review;
+  const ingredientCount = Array.isArray(recipe.ingredients) ? recipe.ingredients.length : 0;
+  const stepCount = Array.isArray(recipe.instructions) ? recipe.instructions.length : 0;
+  return (
+    <div style={{ borderRadius: "14px", border: `1px solid ${COLORS.line}`, background: COLORS.panel, padding: "20px", boxShadow: CARD_SHADOW }}>
+      <div style={{ display: "flex", alignItems: "center", gap: "8px", color: COLORS.forest, marginBottom: "4px" }}>
+        <Check size={18} />
+        <h2 style={{ fontFamily: SERIF, fontSize: "22px", margin: 0 }}>{t("review.heading")}</h2>
+      </div>
+      <p style={{ fontSize: "13px", color: COLORS.inkSoft, margin: "0 0 16px" }}>
+        {t("review.summary", { ingredients: ingredientCount, steps: stepCount })}
+      </p>
+
+      <label
+        htmlFor="extract-review-title"
+        style={{ display: "block", fontSize: "11px", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.05em", color: COLORS.inkSoft, marginBottom: "6px" }}
+      >
+        {t("review.titleLabel")}
+      </label>
+      <input
+        id="extract-review-title"
+        value={review.title}
+        onChange={(e) => onTitle(e.target.value)}
+        maxLength={120}
+        placeholder={recipe.title || ""}
+        style={{
+          width: "100%",
+          boxSizing: "border-box",
+          borderRadius: "8px",
+          border: `1px solid ${COLORS.line}`,
+          background: COLORS.paper,
+          color: COLORS.ink,
+          padding: "12px",
+          fontSize: "16px",
+          fontFamily: SERIF,
+          outline: "none",
+          marginBottom: "4px",
+        }}
+      />
+      <div style={{ fontSize: "12px", color: COLORS.inkSoft, marginBottom: "16px" }}>{t("review.titleHint")}</div>
+
+      <SaveTargetPicker saveTargets={saveTargets} setSaveTargets={setSaveTargets} isPlus={isPlus} families={families} />
+
+      {error && <InlineError message={error} />}
+
+      <button
+        onClick={onConfirm}
+        disabled={busy}
+        style={{
+          marginTop: "8px",
+          width: "100%",
+          minHeight: "48px",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          gap: "8px",
+          borderRadius: "10px",
+          fontSize: "15px",
+          fontWeight: 700,
+          background: COLORS.mustard,
+          color: COLORS.forestDark,
+          border: "none",
+          cursor: busy ? "default" : "pointer",
+          opacity: busy ? 0.6 : 1,
+        }}
+      >
+        {busy ? <Loader2 size={16} className="spin" /> : <Check size={16} />}
+        {busy ? t("review.saving") : t("review.save")}
+      </button>
+      <button
+        onClick={onBack}
+        disabled={busy}
+        style={{ marginTop: "6px", width: "100%", padding: "10px", background: "transparent", border: "none", color: COLORS.inkSoft, fontSize: "13px", cursor: "pointer" }}
+      >
+        {t("review.back")}
+      </button>
+      <style>{`.spin { animation: spin 1s linear infinite; } @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }`}</style>
+    </div>
+  );
+}
+
+// Çevrimdışı bandı: kayıtlı kopya gösteriliyor (tarihiyle) ya da henüz indirilmemiş.
+// QR / internet yok penceresindeki hata ve bilgi yazısı: kutu yok, doğrudan yeşil zeminde.
+const QR_PLAIN_TEXT = { margin: "4px 2px 6px", fontSize: "15px", lineHeight: 1.5, color: "#F3EFE6", textAlign: "center" };
+
+// İnternet yok penceresi: başlıktaki simgeye basılı tutunca. Görünüm QR pencereleriyle
+// aynı (qr/qrTheme.js): dokulu yeşil kart, bulanık arka plan, açılış/kapanış animasyonu.
+function OfflineInfoSheet({ savedAt, serverDown, closing, onRetry, onClose }) {
+  const { t, language } = useLanguage();
+  const date = savedAt ? new Date(savedAt).toLocaleString(language === "tr" ? "tr-TR" : "en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
+  const text = savedAt ? t(serverDown ? "offline.cachedServer" : "offline.cached", { date }) : t("offline.notDownloaded");
+  return (
+    <div className={`qr-root${closing ? " is-closing" : ""}`} role="dialog" aria-modal="true" aria-label={t("offline.badge")} style={QR_STYLES.root}>
+      <style>{QR_SHEET_CSS}</style>
+      <div className="qr-backdrop" onClick={onClose} style={QR_STYLES.backdrop} />
+      <div className="qr-card" style={{ ...QR_STYLES.card, fontFamily: BODY, maxWidth: 360 }}>
+        <div style={QR_STYLES.header}>
+          <span style={{ width: 38, height: 38, borderRadius: 999, background: QR_COLORS.mustard, display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+            <WifiOff size={18} color={COLORS.forestDark} />
+          </span>
+          <h2 style={QR_STYLES.title}>{t("offline.badge")}</h2>
+          <button type="button" onClick={onClose} aria-label={t("common.close")} style={QR_STYLES.closeBtn}>
+            <X size={18} />
+          </button>
+        </div>
+        <p role="status" style={{ ...QR_PLAIN_TEXT, textAlign: "left", margin: 0 }}>{text}</p>
+        <button type="button" onClick={onRetry} style={{ ...QR_STYLES.goldBtn, width: "100%" }}>
+          <RefreshCw size={16} color={QR_COLORS.gold} />
+          {t("offline.retry")}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// Gönderen: tarifin QR'ı. Kod sunucuda oluşturulur (aynı tarif için açık paylaşım
+// varsa aynısı döner); "Paylaşımı durdur" kodu hemen geçersiz kılar.
+function ShareQrSheet({ title, source, closing, onClose }) {
+  const { t } = useLanguage();
+  const [state, setState] = useState({ status: "loading" });
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    authedFetch("/api/data?resource=recipe-shares", { method: "POST", body: { action: "create", ...source } })
+      .then((data) => {
+        if (!cancelled) setState({ status: "ready", token: data.token, expiresAt: data.expiresAt });
+      })
+      .catch((e) => {
+        if (!cancelled) setState({ status: "error", message: e?.code === "recipe_locked" ? t("share.locked") : e?.code === "rate_limited" ? e.message : t("share.error") });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [source, t]);
+  const url = state.status === "ready" ? buildShareUrl(window.location.origin, state.token) : "";
+  const stop = async () => {
+    setState((s) => ({ ...s, stopping: true }));
+    try {
+      await authedFetch("/api/data?resource=recipe-shares", { method: "POST", body: { action: "revoke", ...source } });
+      setState({ status: "stopped" });
+    } catch (e) {
+      setState((s) => ({ ...s, stopping: false, stopError: t("share.error") }));
+    }
+  };
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch (e) {
+      // pano yoksa sessizce geç
+    }
+  };
+  // Görünüm: qr/qrTheme.js — dokulu yeşil kart, hardal çerçeveli QR, bulanık arka plan.
+  // Açıklama yazıları bilerek yok (süre/gizlilik kuralları docs/qr-ve-cevrimdisi.md).
+  return (
+    <div className={`qr-root${closing ? " is-closing" : ""}`} role="dialog" aria-modal="true" aria-label={t("share.qrTitle")} style={QR_STYLES.root}>
+      <style>{QR_SHEET_CSS}</style>
+      <div className="qr-backdrop" onClick={onClose} style={QR_STYLES.backdrop} />
+      <div className="qr-card" style={{ ...QR_STYLES.card, fontFamily: BODY }}>
+        <div style={QR_STYLES.header}>
+          <QrCode size={20} color={QR_COLORS.gold} style={{ flexShrink: 0 }} />
+          <h2 style={QR_STYLES.title}>{title || t("share.qrTitle")}</h2>
+          <button type="button" onClick={onClose} aria-label={t("common.close")} style={QR_STYLES.closeBtn}>
+            <X size={18} />
+          </button>
+        </div>
+        {state.status === "loading" && (
+          <div style={{ display: "flex", alignItems: "center", gap: "8px", color: QR_COLORS.paperSoft, fontSize: "14px", padding: "40px 0", justifyContent: "center" }}>
+            <Loader2 size={16} className="spin" /> {t("share.qrCreating")}
+            <style>{`.spin { animation: spin 1s linear infinite; } @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }`}</style>
+          </div>
+        )}
+        {state.status === "error" && <p style={QR_PLAIN_TEXT}>{state.message}</p>}
+        {state.status === "stopped" && <p style={QR_PLAIN_TEXT}>{t("share.stopped")}</p>}
+        {state.status === "ready" && (
+          <>
+            <div style={QR_STYLES.codeTile}>
+              <QrCodeView value={url} size={236} label={t("share.qrTitle")} dark={QR_COLORS.codeDark} light={QR_COLORS.codeLight} />
+            </div>
+            {state.stopError && <p style={QR_PLAIN_TEXT}>{state.stopError}</p>}
+            <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
+              {typeof navigator !== "undefined" && navigator.clipboard && (
+                <button type="button" onClick={copy} style={{ ...QR_STYLES.solidGoldBtn, flex: 1, fontSize: "14px" }}>
+                  {copied ? <Check size={15} /> : <Copy size={15} />}
+                  {copied ? t("share.copied") : t("share.copyLink")}
+                </button>
+              )}
+              <button type="button" onClick={stop} disabled={state.stopping} style={{ ...QR_STYLES.quietBtn, flex: 1, opacity: state.stopping ? 0.6 : 1 }}>
+                {t("share.stop")}
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// Alıcı: QR'dan gelen tarifin önizlemesi + ad, kategori ve kayıt yerleri. Kayıt
+// normal yoldan (sürümlü /api/data); aynı koddan zaten eklenmiş yerler seçilemez.
+function QrImportView({ state, existing, placeName, onTitle, onCategory, saveTargets, setSaveTargets, isPlus, families, onConfirm, onRetry, onScanAgain, onOpenExisting }) {
+  const { t } = useLanguage();
+  const card = { borderRadius: "14px", border: `1px solid ${COLORS.line}`, background: COLORS.panel, padding: "20px", boxShadow: CARD_SHADOW, display: "flex", flexDirection: "column", gap: "12px" };
+  const secondary = { padding: "10px", background: "transparent", border: "none", color: COLORS.forest, fontSize: "14px", fontWeight: 600, cursor: "pointer" };
+  if (state.status === "loading") {
+    return (
+      <div style={{ ...card, alignItems: "center", color: COLORS.inkSoft, fontSize: "14px" }}>
+        <Loader2 size={20} className="spin" />
+        {t("share.importLoading")}
+        <style>{`.spin { animation: spin 1s linear infinite; } @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }`}</style>
+      </div>
+    );
+  }
+  if (state.status === "error") {
+    return (
+      <div style={card}>
+        <h2 style={{ fontFamily: SERIF, fontSize: "22px", margin: 0 }}>{t("share.importTitle")}</h2>
+        <InlineError message={t(state.error)} />
+        {state.error !== "share.importUnavailable" && (
+          <button type="button" onClick={onRetry} style={secondary}>
+            {t("offline.retry")}
+          </button>
+        )}
+        <button type="button" onClick={onScanAgain} style={secondary}>
+          {t("share.scanAgain")}
+        </button>
+      </div>
+    );
+  }
+  const { recipe, own } = state.data;
+  const ingredients = Array.isArray(recipe.ingredients) ? recipe.ingredients : [];
+  const steps = Array.isArray(recipe.instructions) ? recipe.instructions.length : 0;
+  const tips = tipsOf(recipe).length;
+  const existingPlaces = Object.keys(existing);
+  const remaining = saveTargets.filter((k) => !existing[k]);
+  const firstExisting = existingPlaces.length ? existing[existingPlaces.includes(PERSONAL) ? PERSONAL : existingPlaces[0]] : null;
+  return (
+    <div style={card}>
+      <div style={{ display: "flex", alignItems: "center", gap: "8px", color: COLORS.forest }}>
+        <QrCode size={18} />
+        <h2 style={{ fontFamily: SERIF, fontSize: "22px", margin: 0 }}>{t("share.importTitle")}</h2>
+      </div>
+      <p style={{ fontSize: "13px", color: COLORS.inkSoft, margin: 0 }}>
+        {t("share.importSummary", { ingredients: ingredients.length, steps, tips })}
+        {recipe.servings ? ` · ${t("share.importServings", { n: recipe.servings })}` : ""}
+      </p>
+      {ingredients.length > 0 && (
+        <ul style={{ margin: 0, padding: "0 0 0 18px", fontSize: "13px", color: COLORS.ink, maxHeight: "160px", overflowY: "auto" }}>
+          {ingredients.map((ing, i) => (
+            <li key={i}>{[ing && ing.amount, ing && ing.name].filter(Boolean).join(" ")}</li>
+          ))}
+        </ul>
+      )}
+      {own && <p style={{ margin: 0, fontSize: "13px", color: COLORS.inkSoft }}>{t("share.importOwn")}</p>}
+      {existingPlaces.length > 0 && (
+        <div style={{ fontSize: "13px", color: COLORS.ink, background: COLORS.paper, borderRadius: "10px", padding: "10px 12px" }}>
+          {t("share.already", { places: existingPlaces.map(placeName).join(", ") })}
+          <button type="button" onClick={() => onOpenExisting(firstExisting)} style={{ ...secondary, display: "block", padding: "6px 0 0" }}>
+            {t("share.openExisting")}
+          </button>
+        </div>
+      )}
+      <label htmlFor="qr-import-title" style={{ display: "block", fontSize: "11px", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.05em", color: COLORS.inkSoft }}>
+        {t("review.titleLabel")}
+      </label>
+      <input
+        id="qr-import-title"
+        value={state.title}
+        onChange={(e) => onTitle(e.target.value)}
+        maxLength={120}
+        placeholder={recipe.title || ""}
+        style={{ width: "100%", boxSizing: "border-box", borderRadius: "8px", border: `1px solid ${COLORS.line}`, background: COLORS.paper, color: COLORS.ink, padding: "12px", fontSize: "16px", fontFamily: SERIF, outline: "none" }}
+      />
+      <div style={{ fontSize: "11px", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.05em", color: COLORS.inkSoft }}>{t("share.categoryLabel")}</div>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+        <CategoryChips value={state.category} onChange={onCategory} scopes={saveTargets} />
+      </div>
+      <SaveTargetPicker saveTargets={saveTargets} setSaveTargets={setSaveTargets} isPlus={isPlus} families={families} />
+      {state.saveError && <InlineError message={state.saveError} />}
+      <button
+        onClick={onConfirm}
+        disabled={state.busy || remaining.length === 0}
+        style={{ width: "100%", minHeight: "48px", display: "flex", alignItems: "center", justifyContent: "center", gap: "8px", borderRadius: "10px", fontSize: "15px", fontWeight: 700, background: COLORS.mustard, color: COLORS.forestDark, border: "none", cursor: state.busy ? "default" : "pointer", opacity: state.busy || remaining.length === 0 ? 0.6 : 1 }}
+      >
+        {state.busy ? <Loader2 size={16} className="spin" /> : <Check size={16} />}
+        {state.busy ? t("review.saving") : t("review.save")}
+      </button>
+      <button type="button" onClick={onScanAgain} disabled={state.busy} style={secondary}>
+        {t("share.scanAgain")}
+      </button>
+      <style>{`.spin { animation: spin 1s linear infinite; } @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }`}</style>
     </div>
   );
 }
@@ -4044,7 +5278,7 @@ function SaveTargetPicker({ saveTargets, setSaveTargets, isPlus, families }) {
   );
 }
 
-function AddForm({ link, caption, notes, images, category, busy, error, setLink, setCaption, setNotes, setImages, setCategory, saveTargets, setSaveTargets, isPlus, families, onSubmit, onCancel }) {
+function AddForm({ link, caption, notes, images, category, busy, error, setLink, setCaption, setNotes, setImages, setCategory, saveTargets, setSaveTargets, isPlus, families, onSubmit, onScanQr, onCancel, review, onReviewTitle, onConfirmReview, onBackFromReview }) {
   const { t, categoryLabel } = useLanguage();
   const [fetchingCaption, setFetchingCaption] = useState(false);
   const [captionFetchError, setCaptionFetchError] = useState("");
@@ -4133,12 +5367,40 @@ function AddForm({ link, caption, notes, images, category, busy, error, setLink,
     setImages((prev) => prev.filter((img) => img.id !== id));
   };
 
+  if (review) {
+    return (
+      <ExtractReview
+        review={review}
+        onTitle={onReviewTitle}
+        saveTargets={saveTargets}
+        setSaveTargets={setSaveTargets}
+        isPlus={isPlus}
+        families={families}
+        busy={busy}
+        error={error}
+        onConfirm={onConfirmReview}
+        onBack={onBackFromReview}
+      />
+    );
+  }
+
   return (
     <div style={{ borderRadius: "14px", border: `1px solid ${COLORS.line}`, background: COLORS.panel, padding: "24px", boxShadow: CARD_SHADOW }}>
       <h2 style={{ fontFamily: SERIF, fontSize: "18px", color: COLORS.ink, margin: "0 0 4px" }}>{t("addForm.title")}</h2>
       <p style={{ fontSize: "14px", color: COLORS.inkSoft, margin: "0 0 20px" }}>
         {t("addForm.introPart1")} <strong>{t("addForm.introStrong")}</strong> {t("addForm.introPart2")}
       </p>
+
+      {onScanQr && (
+        <button
+          type="button"
+          onClick={onScanQr}
+          style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: "8px", width: "100%", minHeight: "44px", marginBottom: "20px", borderRadius: "10px", border: `1px dashed ${COLORS.forest}`, background: "transparent", color: COLORS.forest, fontSize: "14px", fontWeight: 600, cursor: "pointer" }}
+        >
+          <ScanLine size={16} />
+          {t("share.addFromQr")}
+        </button>
+      )}
 
       <label style={labelStyle}>{t("addForm.videoLink")}</label>
       <div
@@ -4259,28 +5521,7 @@ function AddForm({ link, caption, notes, images, category, busy, error, setLink,
       <label style={labelStyle}>{t("addForm.categoryLabel")}</label>
 
       <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginBottom: "8px" }}>
-        {CATEGORIES.map((cat) => {
-          const selected = category === cat;
-          return (
-            <button
-              key={cat}
-              type="button"
-              onClick={() => setCategory(cat)}
-              style={{
-                padding: "8px 14px",
-                borderRadius: "9999px",
-                fontSize: "13px",
-                fontWeight: 600,
-                border: `1px solid ${selected ? COLORS.forest : COLORS.line}`,
-                background: selected ? COLORS.forest : "transparent",
-                color: selected ? "#F3EFE6" : COLORS.inkSoft,
-                cursor: "pointer",
-              }}
-            >
-              {categoryLabel(cat)}
-            </button>
-          );
-        })}
+        <CategoryChips value={category} onChange={setCategory} scopes={saveTargets} />
       </div>
 
       <SaveTargetPicker saveTargets={saveTargets} setSaveTargets={setSaveTargets} isPlus={isPlus} families={families} />
@@ -4529,13 +5770,363 @@ function IngredientList({ ingredients, language, recipe }) {
   );
 }
 
-function RecipeDetail({ recipe, familyNameById, onDelete, onRename, onToggleFavorite, onChangeCategory, onEdit, onAddToShopping, onSendNotification, onStartCooking, onRetryTranslation }) {
+// Kişisel tarifi aileye taşı (kişisel kopya kalkar) ya da kopyala (iki yerde
+// kalır). Taşımada önce aileye yazılır; seçilen her aileye yazılamadıysa kişisel
+// tarif silinmez. Tekrar denemek kopya üretmez (aynı id). Sonuç mesajı, taşıma
+// sonrası seçenekler kaybolsa da görünür kalır.
+// Aynı tarifin bağımsız kopyaları arasında geçiş: düzenleme ve silme yalnızca
+// seçili kopyaya uygulanır (bunu da yazar).
+function CopySwitcher({ copies, activeId, onSelect }) {
+  const { t } = useLanguage();
+  return (
+    <div style={{ borderRadius: "12px", border: `1px solid ${COLORS.line}`, background: COLORS.panel, padding: "12px 14px" }}>
+      <div style={{ fontSize: "12px", fontWeight: 700, color: COLORS.forest, marginBottom: "8px" }}>{t("copies.heading")}</div>
+      <div role="tablist" style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+        {copies.map((c) => {
+          const on = c.id === activeId;
+          return (
+            <button
+              key={c.id}
+              role="tab"
+              aria-selected={on}
+              onClick={() => !on && onSelect(c.id)}
+              style={{
+                padding: "7px 12px",
+                borderRadius: "9999px",
+                fontSize: "13px",
+                fontWeight: 600,
+                border: `1px solid ${on ? COLORS.forest : COLORS.line}`,
+                background: on ? COLORS.forest : "transparent",
+                color: on ? "#F3EFE6" : COLORS.inkSoft,
+                cursor: on ? "default" : "pointer",
+              }}
+            >
+              {c.label}
+            </button>
+          );
+        })}
+      </div>
+      <p style={{ fontSize: "12px", color: COLORS.inkSoft, margin: "8px 0 0" }}>{t("copies.hint")}</p>
+    </div>
+  );
+}
+
+// Taşı/kopyala paneli. info: transferOptions sonucu (null = yapılacak işlem yok).
+// variant "inline": tarif ekranında düğme + açılır panel. "modal": basılı tutma
+// penceresinin içi (hep açık; onClose ile kapanır).
+function RecipeTransfer({ info, familyNameById, onTransfer, variant = "inline", onClose }) {
+  const { t } = useLanguage();
+  const inModal = variant === "modal";
+  const [open, setOpen] = useState(false);
+  const [selected, setSelected] = useState([]);
+  const [busy, setBusy] = useState(null); // "move" | "copy" | null
+  const [result, setResult] = useState(null); // { tone: "ok" | "warn" | "error", text }
+  const available = (info && info.families) || [];
+  const canMove = !!(info && info.canMove);
+  const availableIds = available.map((f) => f.id).join(",");
+
+  useEffect(() => {
+    // Tek aile varsa doğrudan seçili; liste değişince geçersiz seçim atılır.
+    setSelected((prev) => {
+      const ids = availableIds ? availableIds.split(",") : [];
+      const kept = prev.filter((id) => ids.includes(id));
+      return kept.length ? kept : ids.length === 1 ? ids : [];
+    });
+  }, [availableIds]);
+
+  const name = (id) => familyNameById[id] || t("common.family");
+
+  const run = async (mode) => {
+    if (!selected.length || busy || !info) return;
+    setBusy(mode);
+    setResult(null);
+    try {
+      const out = await onTransfer(info, selected, mode);
+      const savedNames = out.saved.map(name).join(", ");
+      const failedNames = out.failed.map((f) => name(f.scopeKey)).join(", ");
+      const existing = out.existing || [];
+      const existingNames = existing.map(name).join(", ");
+      const newNames = out.saved.filter((id) => !existing.includes(id)).map(name).join(", ");
+      if (out.failed.length && !out.saved.length) {
+        setResult({ tone: "error", text: t("transfer.failedAll", { places: failedNames }) });
+      } else if (out.failed.length) {
+        setResult({
+          tone: "warn",
+          text: t(mode === "move" ? "transfer.partialMove" : "transfer.partialCopy", { saved: savedNames, failed: failedNames }),
+        });
+      } else if (mode === "move" && (out.verifyFailed || []).length) {
+        setResult({ tone: "warn", text: t("transfer.verifyFailed", { places: (out.verifyFailed || []).map(name).join(", ") }) });
+      } else if (mode === "move" && !out.removedFromPersonal) {
+        setResult({ tone: "warn", text: t("transfer.movedButKept", { places: savedNames }) });
+      } else if (mode === "move") {
+        setResult({ tone: "ok", text: existing.length ? t("transfer.movedKeptExisting", { places: existingNames }) : t("transfer.moved", { places: savedNames }) });
+        setOpen(false);
+      } else if (!newNames) {
+        setResult({ tone: "warn", text: t("transfer.alreadyThere", { places: existingNames }) });
+      } else {
+        setResult({ tone: "ok", text: t("transfer.copied", { places: newNames }) + (existing.length ? ` ${t("transfer.alreadyThere", { places: existingNames })}` : "") });
+        // Panel kapanır ama düğme kalır: "Taşımayı tamamla" ya da diğer aileler için.
+        setOpen(false);
+      }
+    } catch (e) {
+      setResult({ tone: "error", text: e.message || t("common.genericError") });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const resultBox = result && (
+    <div
+      role="status"
+      style={{
+        marginTop: "10px",
+        padding: "10px 12px",
+        borderRadius: "8px",
+        fontSize: "13px",
+        background: result.tone === "ok" ? "#E4EDE3" : result.tone === "warn" ? "#F6EBCF" : "#F5E4E0",
+        color: result.tone === "error" ? COLORS.danger : COLORS.ink,
+      }}
+    >
+      {result.text}
+    </div>
+  );
+
+  if (!available.length) {
+    if (!inModal) return resultBox || null;
+    // Pencere: yapılacak işlem kalmadı (ör. taşındı) — sonuç ve kapat.
+    return (
+      <div>
+        {resultBox || <p style={{ fontSize: "13px", color: COLORS.inkSoft, margin: 0 }}>{t("transfer.nothingLeft")}</p>}
+        <button
+          type="button"
+          onClick={onClose}
+          style={{ marginTop: "12px", width: "100%", minHeight: "44px", borderRadius: "8px", fontSize: "14px", fontWeight: 700, background: COLORS.forest, color: "#F3EFE6", border: "none", cursor: "pointer" }}
+        >
+          {t("common.close")}
+        </button>
+      </div>
+    );
+  }
+
+  if (!inModal && !open) {
+    return (
+      <>
+        <button
+          onClick={() => {
+            setOpen(true);
+            setResult(null);
+          }}
+          style={{ ...DETAIL_ACTION_BUTTON, background: "transparent", color: COLORS.forest, border: `1px solid ${COLORS.line}` }}
+        >
+          <Users size={16} />
+          {t("transfer.open")}
+        </button>
+        {resultBox}
+      </>
+    );
+  }
+
+  const toggle = (id) => setSelected((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  const selectedHasCopy = available.some((f) => f.hasCopy && selected.includes(f.id));
+  // Seçilen ailelerin hepsinde kopya zaten varsa "Kopyala" yapacak bir şey yok.
+  const copyPointless = selected.length > 0 && selected.every((id) => available.find((f) => f.id === id)?.hasCopy);
+  const actions = [
+    ...(canMove ? [{ mode: "move", label: copyPointless ? t("transfer.completeMove") : t("transfer.move"), primary: true }] : []),
+    { mode: "copy", label: t("transfer.copy"), primary: !canMove },
+  ];
+  const heading = <span style={{ fontSize: "13px", fontWeight: 700, color: COLORS.forest }}>{t("transfer.heading")}</span>;
+  return (
+    <div style={inModal ? undefined : { marginTop: "8px", padding: "14px", borderRadius: "10px", border: `1px solid ${COLORS.line}`, background: COLORS.paper }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "8px" }}>
+        {heading}
+        {!inModal && (
+          <button
+            type="button"
+            aria-label={t("common.close")}
+            onClick={() => setOpen(false)}
+            disabled={!!busy}
+            style={{ background: "transparent", border: "none", color: COLORS.inkSoft, cursor: "pointer", padding: "4px" }}
+          >
+            <X size={16} />
+          </button>
+        )}
+      </div>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginBottom: "10px" }}>
+        {available.map((f) => {
+          const on = selected.includes(f.id);
+          return (
+            <button
+              key={f.id}
+              type="button"
+              aria-pressed={on}
+              onClick={() => toggle(f.id)}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: "6px",
+                maxWidth: "100%",
+                padding: "8px 14px",
+                borderRadius: "9999px",
+                fontSize: "13px",
+                fontWeight: 600,
+                border: `1px solid ${on ? COLORS.forest : COLORS.line}`,
+                background: on ? COLORS.forest : "transparent",
+                color: on ? "#F3EFE6" : COLORS.inkSoft,
+                cursor: "pointer",
+              }}
+            >
+              {on && <Check size={13} />}
+              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{f.name}</span>
+              {f.hasCopy && <span style={{ fontSize: "11px", fontWeight: 500, opacity: 0.85, flexShrink: 0 }}>· {t("transfer.hasCopy")}</span>}
+            </button>
+          );
+        })}
+      </div>
+      <p style={{ fontSize: "12px", color: COLORS.inkSoft, margin: "0 0 12px", lineHeight: 1.45 }}>
+        {canMove ? t("transfer.explain") : t("transfer.explainCopyOnly")}
+        {selectedHasCopy && canMove && ` ${t("transfer.explainExisting")}`}
+      </p>
+      <div style={{ display: "flex", gap: "8px" }}>
+        {actions.map(({ mode, label, primary }) => {
+          const off = !selected.length || !!busy || (mode === "copy" && copyPointless);
+          return (
+            <button
+              key={mode}
+              type="button"
+              onClick={() => run(mode)}
+              disabled={off}
+              style={{
+                flex: 1,
+                minHeight: "44px",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: "6px",
+                borderRadius: "8px",
+                fontSize: "14px",
+                fontWeight: 700,
+                background: primary ? COLORS.forest : "transparent",
+                color: primary ? "#F3EFE6" : COLORS.forest,
+                border: `1px solid ${COLORS.forest}`,
+                cursor: off ? "default" : "pointer",
+                opacity: !selected.length || (busy && busy !== mode) || (mode === "copy" && copyPointless) ? 0.5 : 1,
+              }}
+            >
+              {busy === mode && <Loader2 size={14} className="spin" />}
+              {label}
+            </button>
+          );
+        })}
+      </div>
+      {resultBox}
+    </div>
+  );
+}
+
+// Basılı tutma menüsünden açılan küçük pencere: liste ekranının üstünde, arkası bulanık.
+// Tarif ekranına gidilmez; aile ve işlem burada seçilir.
+function TransferModal({ title, info, familyNameById, onTransfer, onClose }) {
+  const { t } = useLanguage();
+  return (
+    <div style={{ position: "fixed", inset: 0, zIndex: 90, display: "flex", alignItems: "center", justifyContent: "center", padding: "16px" }}>
+      <div
+        onClick={onClose}
+        style={{ position: "absolute", inset: 0, background: "rgba(42,38,32,0.45)", backdropFilter: "blur(4px)", WebkitBackdropFilter: "blur(4px)" }}
+      />
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={t("transfer.modalTitle")}
+        style={{
+          position: "relative",
+          width: "100%",
+          maxWidth: "380px",
+          maxHeight: "calc(100vh - 32px)",
+          overflowY: "auto",
+          boxSizing: "border-box",
+          background: COLORS.panel,
+          borderRadius: "16px",
+          boxShadow: "0 8px 40px rgba(0,0,0,0.3)",
+          padding: "18px",
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: "8px", marginBottom: "10px" }}>
+          <div style={{ minWidth: 0 }}>
+            <h3 style={{ fontFamily: SERIF, fontSize: "17px", color: COLORS.ink, margin: 0 }}>{t("transfer.modalTitle")}</h3>
+            {title && <div style={{ fontSize: "13px", color: COLORS.inkSoft, marginTop: "2px", overflowWrap: "anywhere" }}>{title}</div>}
+          </div>
+          <button
+            onClick={onClose}
+            aria-label={t("common.close")}
+            style={{ background: "transparent", border: "none", cursor: "pointer", color: COLORS.inkSoft, padding: "4px", display: "flex", flexShrink: 0 }}
+          >
+            <X size={18} />
+          </button>
+        </div>
+        <RecipeTransfer variant="modal" info={info} familyNameById={familyNameById} onTransfer={onTransfer} onClose={onClose} />
+      </div>
+    </div>
+  );
+}
+
+// Ortak ad güncellemesinin kısmi sonucu (bkz. src/recipeTitles.js).
+function RenameIssueBanner({ issue, placeName, onRetry, onDismiss }) {
+  const { t } = useLanguage();
+  const failedPlaces = [...new Set(issue.failed.map((f) => placeName(f.scopeKey)))].join(", ");
+  const lockedPlaces = [...new Set(issue.locked.map(placeName))].join(", ");
+  return (
+    <div role="status" style={{ display: "flex", alignItems: "flex-start", gap: "10px", marginBottom: "12px", padding: "10px 12px", borderRadius: "10px", background: "#F6EBCF", color: COLORS.ink, fontSize: "13px" }}>
+      <AlertCircle size={16} style={{ flexShrink: 0, marginTop: "1px", color: COLORS.mustardDark }} />
+      <div style={{ flex: 1, minWidth: 0 }}>
+        {failedPlaces && <div>{t("rename.partial", { places: failedPlaces })}</div>}
+        {lockedPlaces && <div style={{ marginTop: failedPlaces ? "4px" : 0 }}>{t("rename.locked", { places: lockedPlaces })}</div>}
+        {issue.failed.length > 0 && (
+          <button
+            type="button"
+            onClick={onRetry}
+            disabled={!!issue.retrying}
+            style={{ marginTop: "8px", display: "inline-flex", alignItems: "center", gap: "6px", padding: "6px 12px", borderRadius: "8px", fontSize: "13px", fontWeight: 700, background: COLORS.forest, color: "#F3EFE6", border: "none", cursor: issue.retrying ? "default" : "pointer", opacity: issue.retrying ? 0.6 : 1 }}
+          >
+            {issue.retrying ? <Loader2 size={13} className="spin" /> : <RefreshCw size={13} />}
+            {t("rename.retry")}
+          </button>
+        )}
+      </div>
+      <button type="button" onClick={onDismiss} aria-label={t("common.close")} style={{ background: "transparent", border: "none", color: COLORS.inkSoft, cursor: "pointer", padding: "2px", display: "flex", flexShrink: 0 }}>
+        <X size={14} />
+      </button>
+    </div>
+  );
+}
+
+// Tarif ekranındaki ana işlem düğmeleri (Pişirmeye Başla, Tarifi Düzenle, Alışveriş
+// Listesine Ekle, Aileye taşı veya kopyala) aynı genişlik ve yükseklikte; ikon ve yazı ortada.
+const DETAIL_ACTION_BUTTON = {
+  marginTop: "8px",
+  width: "100%",
+  height: "46px",
+  boxSizing: "border-box",
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "center",
+  gap: "8px",
+  padding: "0 16px",
+  borderRadius: "8px",
+  fontSize: "14px",
+  fontWeight: 700,
+  lineHeight: 1.2,
+  cursor: "pointer",
+};
+
+function RecipeDetail({ recipe, familyNameById, onDelete, onRename, onToggleFavorite, onChangeCategory, onEdit, onAddToShopping, onSendNotification, onStartCooking, onShareQr, onRetryTranslation, transferInfo, onTransfer, copies = [], onSelectCopy }) {
   const { t, language, categoryLabel, difficultyLabel } = useLanguage();
   const { title, servings, category, prep_time_minutes, difficulty, ingredients = [], instructions = [], nutrition = {}, assumptions, servings_note, isFavorite, addedBy } = recipe;
   // Yalnızca güvenli http(s) link href olur (eski/başka üyenin kaydındaki
   // "javascript:" vb. hiç bağlantıya dönüşmez; buton gizlenir).
   const link = safeRecipeLink(recipe.link);
   const servingsEstimated = isEstimatedServings(recipe);
+  // Kaynaktaki (ya da kullanıcının yazdığı) püf noktaları; modelin notları ayrı (assumptions).
+  const tips = tipsOf(recipe);
   const [editing, setEditing] = useState(false);
   // Ad düzenleme asıl (kayıtlı) başlık üzerinde; çeviri gösteriliyorsa bile kayda çeviri yazılmaz.
   const originalTitle = recipe._origTitle ?? title;
@@ -4570,7 +6161,9 @@ function RecipeDetail({ recipe, familyNameById, onDelete, onRename, onToggleFavo
     setEditing(false);
   };
 
-  const hasValidCategory = CATEGORIES.includes(category);
+  const { labelOf: categoryLabelOf, describe: describeCategory } = React.useContext(CategoriesContext);
+  // Sabit ya da özel; yalnızca kategorisi hiç olmayan (eski) tarif uyarı gösterir.
+  const hasValidCategory = typeof category === "string" && category.trim() !== "";
   const scopeLabel = scopeLabels(recipe, familyNameById, t).join(" + ");
 
   // Tarif Detay kayıtlı tarifi gösterir; porsiyon seçimi ve ölçekleme Pişirme modunda.
@@ -4578,7 +6171,7 @@ function RecipeDetail({ recipe, familyNameById, onDelete, onRename, onToggleFavo
 
   const metaParts = [
     servings ? servingsLabel(t, recipe) : null,
-    hasValidCategory ? categoryLabel(category) : null,
+    hasValidCategory ? categoryLabelOf(describeCategory(recipe)) : null,
     prep_time_minutes ? t("detail.prepTime", { n: prep_time_minutes }) : null,
     difficulty ? difficultyLabel(difficulty) : null,
     addedBy ? t("detail.addedBy", { name: addedBy }) : null,
@@ -4587,6 +6180,7 @@ function RecipeDetail({ recipe, familyNameById, onDelete, onRename, onToggleFavo
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "20px" }}>
+      {copies.length > 1 && <CopySwitcher copies={copies} activeId={recipe.id} onSelect={onSelectCopy} />}
       <TranslationStatus status={recipe._translation} onRetry={onRetryTranslation} />
       <div style={{ borderRadius: "14px", border: `1px solid ${COLORS.line}`, background: COLORS.panel, padding: "24px", boxShadow: CARD_SHADOW }}>
         <div className="detail-title-row" style={{ display: "flex", flexDirection: "column", alignItems: "stretch", justifyContent: "flex-start", gap: "12px" }}>
@@ -4720,96 +6314,36 @@ function RecipeDetail({ recipe, familyNameById, onDelete, onRename, onToggleFavo
               {t("detail.noCategoryWarning")}
             </div>
             <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
-              {CATEGORIES.map((cat) => (
-                <button
-                  key={cat}
-                  onClick={() => onChangeCategory(cat)}
-                  style={{
-                    padding: "6px 12px",
-                    borderRadius: "9999px",
-                    fontSize: "12px",
-                    fontWeight: 600,
-                    border: `1px solid ${COLORS.forest}`,
-                    background: "transparent",
-                    color: COLORS.forest,
-                    cursor: "pointer",
-                  }}
-                >
-                  {categoryLabel(cat)}
-                </button>
-              ))}
+              <CategoryChips compact onChange={onChangeCategory} scopes={recipe._scopes} />
             </div>
           </div>
         )}
 
 
-        <button
-          onClick={onStartCooking}
-          style={{
-            marginTop: "12px",
-            width: "100%",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            gap: "8px",
-            padding: "12px 16px",
-            borderRadius: "8px",
-            fontSize: "14px",
-            fontWeight: 700,
-            background: COLORS.mustard,
-            color: COLORS.forestDark,
-            border: "none",
-            cursor: "pointer",
-          }}
-        >
+        <button onClick={onStartCooking} style={{ ...DETAIL_ACTION_BUTTON, marginTop: "12px", background: COLORS.mustard, color: COLORS.forestDark, border: "none" }}>
           <ChefHat size={16} />
           {t("detail.startCooking")}
         </button>
 
-        <button
-          onClick={onEdit}
-          style={{
-            marginTop: "8px",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            gap: "8px",
-            padding: "10px 16px",
-            borderRadius: "8px",
-            fontSize: "13px",
-            fontWeight: 600,
-            background: "transparent",
-            color: COLORS.forest,
-            border: `1px solid ${COLORS.forest}`,
-            cursor: "pointer",
-          }}
-        >
-          <Pencil size={14} />
+        <button onClick={onEdit} style={{ ...DETAIL_ACTION_BUTTON, background: "transparent", color: COLORS.forest, border: `1px solid ${COLORS.forest}` }}>
+          <Pencil size={16} />
           {t("detail.editRecipe")}
         </button>
 
-        <button
-          onClick={onAddToShopping}
-          style={{
-            marginTop: "8px",
-            width: "100%",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            gap: "8px",
-            padding: "10px 16px",
-            borderRadius: "8px",
-            fontSize: "13px",
-            fontWeight: 600,
-            background: COLORS.forest,
-            color: "#F3EFE6",
-            border: "none",
-            cursor: "pointer",
-          }}
-        >
-          <ShoppingCart size={14} />
+        <button onClick={onAddToShopping} style={{ ...DETAIL_ACTION_BUTTON, background: COLORS.forest, color: "#F3EFE6", border: "none" }}>
+          <ShoppingCart size={16} />
           {t("detail.addToShopping")}
         </button>
+
+        {onShareQr && (
+          <button onClick={onShareQr} style={{ ...DETAIL_ACTION_BUTTON, background: "transparent", color: COLORS.forest, border: `1px solid ${COLORS.forest}` }}>
+            <QrCode size={16} />
+            {t("share.qrButton")}
+          </button>
+        )}
+
+        {/* Grup kimliğiyle: taşıma sonrası aile kopyasına geçilince sonuç mesajı kaybolmaz. */}
+        <RecipeTransfer key={groupIdOf(recipe, PERSONAL)} info={transferInfo} familyNameById={familyNameById} onTransfer={onTransfer} />
       </div>
 
       <div className="md-detail-row" style={{ display: "flex", flexDirection: "column", gap: "20px", alignItems: "flex-start" }}>
@@ -4854,6 +6388,12 @@ function RecipeDetail({ recipe, familyNameById, onDelete, onRename, onToggleFavo
               </ol>
             )}
           </ExpandableSection>
+
+          {tips.length > 0 && (
+            <ExpandableSection title={t("detail.tips")} badge={`${tips.length}`} defaultOpen>
+              <TipList tips={tips} />
+            </ExpandableSection>
+          )}
 
           {link && (
             <a
@@ -5331,6 +6871,48 @@ function RoundingInfoSheet({ name, pairs, onClose }) {
   );
 }
 
+// Yazılan satır kadar büyüyen metin alanı (elle boyutlandırma tutamacı yok).
+// Yükseklik her değişimde içeriğe göre ayarlanır; mobil klavyede imleç görünür kalsın
+// diye odaklanınca alan görünür alana kaydırılır.
+function AutoGrowTextarea({ value, onChange, placeholder, style, minRows = 1 }) {
+  const ref = useRef(null);
+  const resize = useCallback(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight + 2}px`;
+  }, []);
+  React.useLayoutEffect(resize, [value, resize]);
+  useEffect(() => {
+    window.addEventListener("resize", resize);
+    return () => window.removeEventListener("resize", resize);
+  }, [resize]);
+  return (
+    <textarea
+      ref={ref}
+      value={value}
+      rows={minRows}
+      onChange={onChange}
+      onFocus={() => setTimeout(() => ref.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" }), 300)}
+      placeholder={placeholder}
+      style={{ ...style, resize: "none", overflow: "hidden", lineHeight: 1.45, minHeight: "44px" }}
+    />
+  );
+}
+
+function TipList({ tips }) {
+  return (
+    <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: "10px" }}>
+      {tips.map((tip, i) => (
+        <li key={i} style={{ display: "flex", gap: "10px", fontSize: "14px", color: COLORS.ink }}>
+          <Lightbulb size={16} color={COLORS.mustardDark} style={{ flexShrink: 0, marginTop: "2px" }} />
+          <span>{tip}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function ExpandableSection({ title, badge, defaultOpen = false, children }) {
   const [open, setOpen] = useState(defaultOpen);
   return (
@@ -5777,13 +7359,15 @@ function NutritionRow({ label, value, unit, last }) {
   );
 }
 
-function RecipeEditor({ heading, initial, originalLang, isNew, saveTargets, setSaveTargets, isPlus, families, personalCount, onFreeLimit, onSave, onCancel }) {
+function RecipeEditor({ heading, initial, originalLang, isNew, saveTargets, setSaveTargets, isPlus, families, personalCount, onFreeLimit, onSave, onCancel, editingPlace }) {
   const { t, categoryLabel, difficultyLabel, language } = useLanguage();
   // Düzenleme her zaman asıl (kayıtlı) metin üzerinde; uygulama başka dildeyse bunu söyle.
   // Kaydedince içerik değişir, çeviri önbelleğinin anahtarı da değişir (eski çeviri kullanılmaz).
   const showsOriginalNote = !isNew && originalLang && originalLang !== language;
   const [title, setTitle] = useState(initial?.title || "");
-  const [category, setCategory] = useState(initial?.category || "");
+  const { describe: describeCategory } = React.useContext(CategoriesContext);
+  const initialCategory = useMemo(() => (initial ? describeCategory(initial) : null), [initial, describeCategory]);
+  const [category, setCategory] = useState(initialCategory);
   const [servings, setServings] = useState(initial?.servings != null ? String(initial.servings) : "");
   const [prepTime, setPrepTime] = useState(initial?.prep_time_minutes != null ? String(initial.prep_time_minutes) : "");
   const [difficulty, setDifficulty] = useState(initial?.difficulty || "");
@@ -5807,6 +7391,7 @@ function RecipeEditor({ heading, initial, originalLang, isNew, saveTargets, setS
       ? initial.instructions.map((s) => ({ _key: uid(), text: s }))
       : [{ _key: uid(), text: "" }]
   );
+  const [tips, setTips] = useState(() => tipsOf(initial).map((text) => ({ _key: uid(), text })));
   const [calories, setCalories] = useState(initial?.nutrition?.calories != null ? String(initial.nutrition.calories) : "");
   const [protein, setProtein] = useState(initial?.nutrition?.protein_g != null ? String(initial.nutrition.protein_g) : "");
   const [carbs, setCarbs] = useState(initial?.nutrition?.carbs_g != null ? String(initial.nutrition.carbs_g) : "");
@@ -5845,8 +7430,17 @@ function RecipeEditor({ heading, initial, originalLang, isNew, saveTargets, setS
   };
   const addInstruction = () => setInstructions((prev) => [...prev, { _key: uid(), text: "" }]);
   const removeInstruction = (key) => setInstructions((prev) => (prev.length > 1 ? prev.filter((s) => s._key !== key) : prev));
+  const updateTip = (key, value) => setTips((prev) => prev.map((x) => (x._key === key ? { ...x, text: value } : x)));
+  const addTip = () => setTips((prev) => [...prev, { _key: uid(), text: "" }]);
+  const removeTip = (key) => setTips((prev) => prev.filter((x) => x._key !== key));
 
+  // Kayıt sürerken ikinci basış yok sayılır: yeni tarifte her basış yeni kimlikli bir
+  // tarif yazıyordu (kişisel + ailede iki ayrı kart). Ref, aynı karede gelen ikinci
+  // olayı da durdurur; state düğmeyi kapalı gösterir.
+  const savingRef = useRef(false);
+  const [saving, setSaving] = useState(false);
   const handleSave = () => {
+    if (savingRef.current) return;
     if (!title.trim()) {
       setError(t("editor.errorNeedTitle"));
       return;
@@ -5888,23 +7482,35 @@ function RecipeEditor({ heading, initial, originalLang, isNew, saveTargets, setS
         ? { servings_basis: nextServings ? "kullanici" : undefined, servings_calc: undefined, servings_note: undefined, servings_range: undefined, servings_oneri: undefined }
         : {};
 
+    savingRef.current = true;
+    setSaving(true);
     Promise.resolve(onSave({
       ...servingsFields,
       title: title.trim(),
-      category,
+      ...categoryFields(category),
       servings: nextServings,
       prep_time_minutes: prepTime.trim() ? Number(prepTime) : undefined,
       difficulty: difficulty || undefined,
       link: safeRecipeLink(link),
       ingredients: cleanIngredients,
       instructions: cleanInstructions,
+      // Boşsa alan kayıttan kalkar (undefined JSON'a yazılmaz).
+      tips: (() => {
+        const clean = normalizeTips(tips.map((x) => x.text));
+        return clean.length ? clean : undefined;
+      })(),
       nutrition: {
         calories: calories.trim() ? Number(calories) : undefined,
         protein_g: protein.trim() ? Number(protein) : undefined,
         carbs_g: carbs.trim() ? Number(carbs) : undefined,
         fat_g: fat.trim() ? Number(fat) : undefined,
       },
-    })).catch((e) => setError(e?.message || t("errors.saveFailed")));
+    }))
+      .catch((e) => setError(e?.message || t("errors.saveFailed")))
+      .finally(() => {
+        savingRef.current = false;
+        setSaving(false);
+      });
   };
 
   return (
@@ -5914,6 +7520,12 @@ function RecipeEditor({ heading, initial, originalLang, isNew, saveTargets, setS
         <p style={{ fontSize: "13px", color: COLORS.inkSoft, margin: showsOriginalNote ? "0 0 12px" : "0 0 20px" }}>
           {t("editor.hint")}
         </p>
+        {editingPlace && (
+          <div style={{ display: "flex", alignItems: "flex-start", gap: "8px", fontSize: "13px", padding: "10px 12px", borderRadius: "8px", background: "#E4EDE3", color: COLORS.ink, margin: "0 0 12px" }}>
+            <Info size={14} style={{ marginTop: "2px", flexShrink: 0 }} />
+            <span>{t("editor.editingPlace", { place: editingPlace })}</span>
+          </div>
+        )}
         {showsOriginalNote && (
           <div style={{ display: "flex", alignItems: "flex-start", gap: "8px", fontSize: "13px", padding: "10px 12px", borderRadius: "8px", background: "#EFE9D8", color: COLORS.inkSoft, margin: "0 0 20px" }}>
             <AlertCircle size={14} style={{ marginTop: "2px", flexShrink: 0 }} />
@@ -5932,27 +7544,7 @@ function RecipeEditor({ heading, initial, originalLang, isNew, saveTargets, setS
 
         <label style={labelStyle}>{t("addForm.categoryLabel")}</label>
         <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginBottom: "16px" }}>
-          {CATEGORIES.map((cat) => {
-            const selected = category === cat;
-            return (
-              <button
-                key={cat}
-                onClick={() => setCategory(cat)}
-                style={{
-                  padding: "8px 14px",
-                  borderRadius: "9999px",
-                  fontSize: "13px",
-                  fontWeight: 600,
-                  border: `1px solid ${selected ? COLORS.forest : COLORS.line}`,
-                  background: selected ? COLORS.forest : "transparent",
-                  color: selected ? "#F3EFE6" : COLORS.inkSoft,
-                  cursor: "pointer",
-                }}
-              >
-                {categoryLabel(cat)}
-              </button>
-            );
-          })}
+          <CategoryChips value={category} onChange={setCategory} extra={initialCategory} scopes={isNew ? saveTargets : initial?._scopes} />
         </div>
 
         {isNew && <SaveTargetPicker saveTargets={saveTargets} setSaveTargets={setSaveTargets} isPlus={isPlus} families={families} />}
@@ -6129,6 +7721,53 @@ function RecipeEditor({ heading, initial, originalLang, isNew, saveTargets, setS
       </div>
 
       <div style={{ borderRadius: "14px", border: `1px solid ${COLORS.line}`, background: COLORS.panel, padding: "24px", boxShadow: CARD_SHADOW }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", marginBottom: tips.length ? "14px" : "6px" }}>
+          <h3 style={{ fontFamily: SERIF, fontSize: "17px", color: COLORS.ink, margin: 0 }}>{t("detail.tips")}</h3>
+          <button
+            onClick={addTip}
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "4px",
+              fontSize: "12px",
+              fontWeight: 600,
+              color: COLORS.forest,
+              background: "transparent",
+              border: "none",
+              cursor: "pointer",
+              flexShrink: 0,
+            }}
+          >
+            <Plus size={13} /> {t("editor.addTip")}
+          </button>
+        </div>
+        {tips.length === 0 ? (
+          <p style={{ fontSize: "13px", color: COLORS.inkSoft, margin: 0 }}>{t("editor.tipsHint")}</p>
+        ) : (
+          <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+            {tips.map((tip) => (
+              <div key={tip._key} style={{ display: "flex", alignItems: "flex-start", gap: "8px" }}>
+                <Lightbulb size={16} color={COLORS.mustardDark} style={{ flexShrink: 0, marginTop: "12px" }} />
+                <AutoGrowTextarea
+                  value={tip.text}
+                  onChange={(e) => updateTip(tip._key, e.target.value)}
+                  placeholder={t("editor.tipPlaceholder")}
+                  style={{ ...inputStyle, flex: 1 }}
+                />
+                <button
+                  onClick={() => removeTip(tip._key)}
+                  aria-label={t("editor.removeTip")}
+                  style={{ padding: "8px", background: "transparent", border: "none", color: COLORS.danger, cursor: "pointer", flexShrink: 0, marginTop: "2px" }}
+                >
+                  <Trash2 size={16} />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div style={{ borderRadius: "14px", border: `1px solid ${COLORS.line}`, background: COLORS.panel, padding: "24px", boxShadow: CARD_SHADOW }}>
         <h3 style={{ fontFamily: SERIF, fontSize: "17px", color: COLORS.ink, margin: "0 0 14px" }}>{t("editor.nutritionTitle")}</h3>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
           <div>
@@ -6171,6 +7810,8 @@ function RecipeEditor({ heading, initial, originalLang, isNew, saveTargets, setS
       <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
         <button
           onClick={handleSave}
+          disabled={saving}
+          aria-busy={saving}
           style={{
             display: "flex",
             alignItems: "center",
@@ -6182,10 +7823,11 @@ function RecipeEditor({ heading, initial, originalLang, isNew, saveTargets, setS
             background: COLORS.mustard,
             color: COLORS.forestDark,
             border: "none",
-            cursor: "pointer",
+            cursor: saving ? "default" : "pointer",
+            opacity: saving ? 0.7 : 1,
           }}
         >
-          <Check size={16} />
+          {saving ? <Loader2 size={16} className="spin" /> : <Check size={16} />}
           {t("common.save")}
         </button>
         <button
@@ -6203,17 +7845,8 @@ function normalizeText(s) {
   return (s || "").toLocaleLowerCase("tr").trim();
 }
 
-function ingredientIsAvailable(ingredientName, pantryItems) {
-  const norm = normalizeText(ingredientName);
-  if (!norm) return false;
-  return pantryItems.some((item) => {
-    const it = normalizeText(item);
-    if (!it) return false;
-    return norm.includes(it) || it.includes(norm);
-  });
-}
-
-function PantryFinder({ recipes, isPlus, families, isRecipeLocked, onSelectRecipe, onOpenPlus, onSaveSuggestion, pantryModalOpenRef, pantryModalCloseRef }) {
+// recipes: gösterim tarifleri (başlık/malzeme uygulama dilinde, çeviri varsa asıl ad `_canon`'da).
+function PantryFinder({ recipes, isPlus, families, familyNameById, isRecipeLocked, onSelectRecipe, onSaveSuggestion, pantryModalOpenRef, pantryModalCloseRef }) {
   const { t } = useLanguage();
   const [context, setContext] = useState(PERSONAL);
   // Seçili aile artık erişilebilir değilse (çıkarıldın / kilitlendi) kişisel
@@ -6311,20 +7944,27 @@ function PantryFinder({ recipes, isPlus, families, isRecipeLocked, onSelectRecip
     }
   };
 
-  const contextRecipes = recipes.filter((r) => (r._scopes || [r._scope]).includes(context));
-
-  const results = contextRecipes
-    .map((r) => {
-      // Eski kayıtta tek satıra yazılmış karışımlar ayrı malzeme sayılır; karışıma atıf sayılmaz.
-      const ingredients = presentIngredients(r.ingredients || []).filter((ing) => !ing._ref);
-      const total = ingredients.length;
-      const matched = ingredients.filter((ing) => ingredientIsAvailable(ing.name, items));
-      const missing = ingredients.filter((ing) => !ingredientIsAvailable(ing.name, items));
-      const ratio = total > 0 ? matched.length / total : 0;
-      return { recipe: r, total, matchedCount: matched.length, missing, ratio };
-    })
-    .filter((x) => x.total > 0 && x.matchedCount > 0)
-    .sort((a, b) => b.ratio - a.ratio || b.matchedCount - a.matchedCount);
+  // Kayıtlı tariflerle eşleşme tamamen cihazda (AI yok; bkz. src/pantryMatch.js).
+  // Erişilebilen BÜTÜN tarifler aranır (kişisel + Plus ile açık aileler). Kilitli
+  // tarifler (Free sınırı ya da kilitli aile) ve artık erişilemeyen ailelerin
+  // tarifleri hiç aranmaz: ne adı ne de eksik malzemesi gösterilir.
+  const results = useMemo(() => {
+    if (!loaded || loadFailed || items.length === 0) return [];
+    const entries = recipes
+      .filter((r) => r && !r._lockedFamily && !isRecipeLocked?.(r))
+      .map((r) => ({
+        recipe: r,
+        // Eski kayıtta tek satıra yazılmış karışımlar ayrı malzeme sayılır; karışıma atıf sayılmaz.
+        ingredients: (r.ingredients || [])
+          .filter((ing) => ing && !ing._ref && ing.name)
+          .map((ing) => ({ name: ing.name, names: [ing.name, ing._canon && ing._canon.name].filter(Boolean) })),
+      }));
+    return matchRecipes(entries, items);
+  }, [recipes, items, loaded, loadFailed, isRecipeLocked]);
+  const scopeText = (r) => {
+    const labels = scopeLabels(r, familyNameById, t).filter((l) => l !== t("common.personal"));
+    return labels.join(" + ");
+  };
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "20px" }}>
@@ -6419,38 +8059,40 @@ function PantryFinder({ recipes, isPlus, families, isRecipeLocked, onSelectRecip
         )}
       </div>
 
-      {items.length > 0 && (
+      {items.length > 0 && loaded && !loadFailed && (
         <div>
+          <h3 style={{ fontFamily: SERIF, fontSize: "17px", color: COLORS.ink, margin: "0 0 10px", display: "flex", alignItems: "center", gap: "8px" }}>
+            <FileText size={16} color={COLORS.forest} />
+            {t("pantry.savedTitle")}
+          </h3>
           {results.length === 0 ? (
-            <div style={{ borderRadius: "10px", border: `1px dashed ${COLORS.line}`, padding: "24px", textAlign: "center" }}>
+            <div style={{ borderRadius: "10px", border: `1px dashed ${COLORS.line}`, padding: "16px", textAlign: "center" }}>
               <p style={{ fontSize: "14px", color: COLORS.inkSoft, margin: 0 }}>
                 {t("pantry.noMatches")}
               </p>
             </div>
           ) : (
             <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
-              {results.map(({ recipe, total, matchedCount, missing, ratio }) => {
-                const isFull = matchedCount === total;
-                const locked = !!isRecipeLocked?.(recipe);
+              {results.map(({ recipe, total, matchedCount, missing, complete }) => {
+                const where = scopeText(recipe);
                 return (
                   <button
                     key={recipe.id}
-                    onClick={() => (locked ? onOpenPlus?.() : onSelectRecipe(recipe.id))}
-                    aria-label={locked ? `${recipe.title || t("common.untitledRecipe")} — ${t("recipe.locked")}` : undefined}
+                    onClick={() => onSelectRecipe(recipe.id)}
                     style={{
-                      position: "relative",
-                      overflow: "hidden",
                       textAlign: "left",
                       borderRadius: "10px",
-                      border: `1px solid ${isFull ? COLORS.forest : COLORS.line}`,
+                      border: `1px solid ${complete ? COLORS.forest : COLORS.line}`,
                       background: COLORS.panel,
-                      padding: "16px",
+                      padding: "14px 16px",
                       cursor: "pointer",
                     }}
                   >
-                    {locked && <LockedOverlay size={24} />}
-                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px", marginBottom: missing.length > 0 ? "8px" : 0 }}>
-                      <div style={{ fontFamily: SERIF, fontSize: "16px", color: COLORS.ink }}>{recipe.title || t("common.untitledRecipe")}</div>
+                    <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: "12px" }}>
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontFamily: SERIF, fontSize: "16px", color: COLORS.ink, overflowWrap: "anywhere" }}>{recipe.title || t("common.untitledRecipe")}</div>
+                        {where && <div style={{ fontSize: "11px", color: COLORS.inkSoft, marginTop: "2px" }}>{where}</div>}
+                      </div>
                       <span
                         style={{
                           flexShrink: 0,
@@ -6458,16 +8100,17 @@ function PantryFinder({ recipes, isPlus, families, isRecipeLocked, onSelectRecip
                           fontWeight: 700,
                           padding: "4px 10px",
                           borderRadius: "9999px",
-                          background: isFull ? COLORS.forest : "#EFE9D8",
-                          color: isFull ? "#F3EFE6" : COLORS.mustardDark,
+                          background: complete ? COLORS.forest : "#EFE9D8",
+                          color: complete ? "#F3EFE6" : COLORS.mustardDark,
+                          whiteSpace: "nowrap",
                         }}
                       >
-                        {isFull ? t("pantry.fullMatch") : t("pantry.partialMatch", { matched: matchedCount, total })}
+                        {complete ? t("pantry.fullMatch") : t("pantry.partialMatch", { matched: matchedCount, total })}
                       </span>
                     </div>
                     {missing.length > 0 && (
-                      <div style={{ fontSize: "12px", color: COLORS.inkSoft }}>
-                        {t("pantry.missing", { list: missing.map((m) => m.name).join(", ") })}
+                      <div style={{ fontSize: "12px", color: COLORS.ink, marginTop: "8px" }}>
+                        <strong style={{ color: COLORS.danger }}>{t("pantry.missingLabel")}</strong> {missing.map((m) => m.name).join(", ")}
                       </div>
                     )}
                   </button>
@@ -6617,6 +8260,231 @@ function FreeLimitModal({ onUpgrade, onClose }) {
   );
 }
 
+// Özel kategoriler (bkz. shared/categories.js). Seçim yapılan her yer (Yeni Tarif
+// Çıkar, elle oluşturma/düzenleme, kategorisiz tarif uyarısı, öneri kaydetme) aynı
+// listeyi bu context'ten okur: sabitler + kullanıcının kendi kategorileri + kişisel
+// tariflerinde geçen adlar. "+ Yeni" çipi aynı oluşturma penceresini açar.
+const CategoriesContext = React.createContext({
+  optionsFor: () => categoryOptions({ me: {}, mine: [] }, []),
+  sectionsOf: (list) => categoryOptions({ me: {}, mine: [] }, list),
+  labelOf: (d) => (d ? d.name : ""),
+  describe: (r) => categoryOf(r, { me: {}, mine: [] }),
+  requestCreate: null,
+});
+
+// value / extra / onChange: kategori tanımlayıcısı (bkz. shared/categories.js).
+// scopes: tarifin kaydedileceği yerler; aile üyelerinin kategorileri yalnızca o
+// aileye kaydederken seçenek olur.
+function CategoryChips({ value, onChange, extra, compact, scopes }) {
+  const { t } = useLanguage();
+  const { optionsFor, labelOf, requestCreate } = React.useContext(CategoriesContext);
+  const base = optionsFor(scopes);
+  // Düzenlenen tarifin kategorisi listede yoksa yine seçili görünür.
+  const options = extra && !base.some((c) => c.key === extra.key) ? [...base, extra] : base;
+  const chip = (selected) => ({
+    padding: compact ? "6px 12px" : "8px 14px",
+    borderRadius: "9999px",
+    fontSize: compact ? "12px" : "13px",
+    fontWeight: 600,
+    border: `1px solid ${selected || compact ? COLORS.forest : COLORS.line}`,
+    background: selected ? COLORS.forest : "transparent",
+    color: selected ? "#F3EFE6" : compact ? COLORS.forest : COLORS.inkSoft,
+    cursor: "pointer",
+    maxWidth: "100%",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+  });
+  return (
+    <>
+      {options.map((cat) => {
+        const selected = !!value && value.key === cat.key;
+        return (
+          <button key={cat.key} type="button" onClick={() => onChange(cat)} style={chip(selected)}>
+            {labelOf(cat)}
+          </button>
+        );
+      })}
+      {requestCreate && (
+        <button
+          type="button"
+          onClick={() => requestCreate((name) => onChange(name))}
+          style={{ ...chip(false), border: `1px dashed ${COLORS.mustard}`, color: COLORS.mustardDark, display: "inline-flex", alignItems: "center", gap: "4px" }}
+        >
+          <Plus size={13} />
+          {t("categories.newChip")}
+        </button>
+      )}
+    </>
+  );
+}
+
+function CategoryCreateModal({ customCategories, recipeCountOf, onCreate, onRemove, onClose }) {
+  const { t } = useLanguage();
+  const { labelOf } = React.useContext(CategoriesContext);
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const inputRef = useRef(null);
+  useEffect(() => {
+    inputRef.current?.focus();
+  }, []);
+  const submit = async () => {
+    if (busy) return;
+    const code = validateNewCategory(name, customCategories);
+    if (code) {
+      setError(t(`categories.error.${code}`, { max: CATEGORY_NAME_MAX }));
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      await onCreate(cleanCategoryName(name));
+    } catch (e) {
+      setError(e.message || t("categories.error.save"));
+      setBusy(false);
+    }
+  };
+  const remove = async (cat) => {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await onRemove(cat);
+    } catch (e) {
+      setError(e.message || t("categories.error.save"));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div style={{ position: "fixed", inset: 0, zIndex: 90, display: "flex", alignItems: "center", justifyContent: "center", padding: "16px" }}>
+      <div
+        onClick={onClose}
+        style={{ position: "absolute", inset: 0, background: "rgba(42,38,32,0.45)", backdropFilter: "blur(4px)", WebkitBackdropFilter: "blur(4px)" }}
+      />
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={t("categories.createTitle")}
+        style={{
+          position: "relative",
+          width: "100%",
+          maxWidth: "380px",
+          maxHeight: "calc(100vh - 32px)",
+          overflowY: "auto",
+          boxSizing: "border-box",
+          background: COLORS.panel,
+          borderRadius: "16px",
+          boxShadow: "0 8px 40px rgba(0,0,0,0.3)",
+          padding: "20px",
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "6px" }}>
+          <h3 style={{ fontFamily: SERIF, fontSize: "17px", color: COLORS.ink, margin: 0 }}>{t("categories.createTitle")}</h3>
+          <button
+            onClick={onClose}
+            aria-label={t("common.close")}
+            style={{ background: "transparent", border: "none", cursor: "pointer", color: COLORS.inkSoft, padding: "4px", display: "flex" }}
+          >
+            <X size={18} />
+          </button>
+        </div>
+        <p style={{ fontSize: "13px", color: COLORS.inkSoft, margin: "0 0 14px" }}>{t("categories.createHint")}</p>
+        <div style={{ display: "flex", gap: "8px" }}>
+          <input
+            ref={inputRef}
+            type="text"
+            value={name}
+            maxLength={CATEGORY_NAME_MAX + 10}
+            onChange={(e) => {
+              setName(e.target.value);
+              if (error) setError("");
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                submit();
+              }
+            }}
+            placeholder={t("categories.placeholder")}
+            style={{
+              flex: 1,
+              minWidth: 0,
+              borderRadius: "8px",
+              border: `1px solid ${COLORS.line}`,
+              background: COLORS.paper,
+              color: COLORS.ink,
+              padding: "10px 12px",
+              fontSize: "14px",
+              outline: "none",
+            }}
+          />
+          <button
+            onClick={submit}
+            disabled={busy || !name.trim()}
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "6px",
+              padding: "10px 14px",
+              borderRadius: "8px",
+              fontSize: "13px",
+              fontWeight: 700,
+              background: COLORS.mustard,
+              color: COLORS.forestDark,
+              border: "none",
+              cursor: busy || !name.trim() ? "default" : "pointer",
+              opacity: busy || !name.trim() ? 0.6 : 1,
+              flexShrink: 0,
+            }}
+          >
+            {busy ? <Loader2 size={14} className="spin" /> : <Plus size={14} />}
+            {t("categories.create")}
+          </button>
+        </div>
+        {error && <div style={{ fontSize: "12px", color: COLORS.danger, marginTop: "8px" }}>{error}</div>}
+
+        {customCategories.length > 0 && (
+          <div style={{ marginTop: "18px" }}>
+            <div style={{ fontSize: "11px", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.05em", color: COLORS.inkSoft, marginBottom: "8px" }}>
+              {t("categories.mine")}
+            </div>
+            <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+              {customCategories.map((cat) => {
+                const count = recipeCountOf(cat);
+                return (
+                  <div
+                    key={cat.id}
+                    style={{ display: "flex", alignItems: "center", gap: "8px", padding: "8px 10px", borderRadius: "8px", border: `1px solid ${COLORS.line}`, background: COLORS.paper }}
+                  >
+                    <span style={{ flex: 1, minWidth: 0, fontSize: "13px", fontWeight: 600, color: COLORS.ink, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {/* Uygulama dilindeki gösterim (asıl ad ve kimlik değişmez). */}
+                      {labelOf({ fixed: false, name: cat.name, lang: cat.lang, ref: null })}
+                    </span>
+                    <span style={{ fontSize: "12px", color: COLORS.inkSoft, flexShrink: 0 }}>{t("categories.recipeCount", { n: count })}</span>
+                    {count === 0 && (
+                      <button
+                        onClick={() => remove(cat)}
+                        disabled={busy}
+                        aria-label={t("categories.remove", { name: cat.name })}
+                        style={{ padding: "4px", background: "transparent", border: "none", cursor: busy ? "default" : "pointer", color: COLORS.inkSoft, display: "flex", flexShrink: 0 }}
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            <p style={{ fontSize: "12px", color: COLORS.inkSoft, margin: "8px 0 0" }}>{t("categories.removeHint")}</p>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function CategoryPickerModal({ onSelect, onClose }) {
   const { t, categoryLabel } = useLanguage();
   return (
@@ -6648,24 +8516,7 @@ function CategoryPickerModal({ onSelect, onClose }) {
         </div>
         <p style={{ fontSize: "13px", color: COLORS.inkSoft, margin: "0 0 14px" }}>{t("categoryModal.subtitle")}</p>
         <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
-          {CATEGORIES.map((cat) => (
-            <button
-              key={cat}
-              onClick={() => onSelect(cat)}
-              style={{
-                padding: "8px 14px",
-                borderRadius: "9999px",
-                fontSize: "13px",
-                fontWeight: 600,
-                border: `1px solid ${COLORS.line}`,
-                background: "transparent",
-                color: COLORS.inkSoft,
-                cursor: "pointer",
-              }}
-            >
-              {categoryLabel(cat)}
-            </button>
-          ))}
+          <CategoryChips onChange={onSelect} />
         </div>
       </div>
     </div>

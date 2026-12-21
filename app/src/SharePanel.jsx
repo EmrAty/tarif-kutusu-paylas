@@ -3,7 +3,7 @@ import { ChefHat, Link2, Loader2, AlertCircle, Check, Plus } from "lucide-react"
 import { onAuthStateChanged } from "firebase/auth";
 import { auth } from "./firebase.js";
 import { COLORS, SERIF, BODY, uid, storageGet, authedFetch, fetchCaption } from "./App.jsx";
-import { CATEGORIES } from "../shared/recipeExtraction.js";
+import { normalizeCustomCategories, categoryOptions, categoryFields, cleanCategoryRef } from "../shared/categories.js";
 import { useLanguage } from "./i18n.jsx";
 
 // Android paylaşım paneli. Native ShareActivity, kaynak uygulamanın (TikTok vb.)
@@ -12,8 +12,11 @@ import { useLanguage } from "./i18n.jsx";
 // uygulama burada hiç render edilmiyor: sadece link + açıklama + kategori alınıp
 // /api/recipe-jobs'a gönderiliyor, tarif sunucuda hazırlanıyor.
 //
-// Kayıt hedefi tek seçim: kendi tariflerin (varsayılan) ya da üyesi olduğun
-// bir aile. Aileler yalnızca Plus + gerçek üyelik varsa (GET /api/families,
+// Kayıt hedefi çoklu seçim: kendi tariflerin (varsayılan) ve/veya üyesi
+// olduğun aileler (en az bir yer seçili kalır). Tarif tek AI çağrısıyla
+// hazırlanır, aynı tarif (aynı id) seçilen her yere yazılır; bir yere
+// yazılamazsa uygulama "Tekrar dene" bandı gösterir (AI'a yeniden gidilmez).
+// İsteğe bağlı "Tarif adı" AI'ın başlığının yerine geçer. Aileler yalnızca Plus + gerçek üyelik varsa (GET /api/families,
 // ana uygulamanın kullandığı aynı uç) listeleniyor; sunucu seçimi job
 // kabulünde ve kayıttan önce yeniden doğruluyor.
 const PERSONAL_TARGET = "personal";
@@ -61,12 +64,19 @@ export default function SharePanel() {
   const [caption, setCaption] = useState("");
   const [fetchingCaption, setFetchingCaption] = useState(false);
   const [captionError, setCaptionError] = useState("");
-  const [category, setCategory] = useState("");
+  const [category, setCategory] = useState(null); // kategori tanımlayıcısı (shared/categories.js)
+  // Kullanıcının kendi kategorileri + üyesi olduğu ailelerde diğer üyelerin aile
+  // tariflerinde kullandığı kategoriler (profil ucu). Alınamazsa yalnızca sabitler.
+  // Yeni kategori panelde değil, uygulamada oluşturulur (panel sade kalsın).
+  const [customCategories, setCustomCategories] = useState([]);
+  const [familyCategories, setFamilyCategories] = useState([]);
+  const [categoryNames, setCategoryNames] = useState({}); // "<dil>\n<ad>" -> gösterim çevirisi
   const [status, setStatus] = useState("idle"); // "idle" | "sending" | "sent"
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const [familyInfo, setFamilyInfo] = useState({ status: "idle", families: [] }); // "idle" | "loading" | "ready" | "error"
-  const [target, setTarget] = useState(PERSONAL_TARGET);
+  const [targets, setTargets] = useState([PERSONAL_TARGET]);
+  const [title, setTitle] = useState("");
   const [expectFamilies] = useState(readFamiliesHint);
   const requestIdRef = useRef(uid());
 
@@ -107,12 +117,60 @@ export default function SharePanel() {
     };
   }, [authUser]);
 
-  // Seçili aile listede yoksa (liste yenilendi/boş geldi) hedef kişisele döner.
   useEffect(() => {
-    if (target !== PERSONAL_TARGET && !familyInfo.families.some((f) => f.id === target)) {
-      setTarget(PERSONAL_TARGET);
-    }
-  }, [familyInfo, target]);
+    if (!authUser) return;
+    let cancelled = false;
+    authedFetch("/api/profile?familyCategories=1")
+      .then((data) => {
+        if (cancelled) return;
+        setCustomCategories(normalizeCustomCategories(data && data.categories));
+        setFamilyCategories(Array.isArray(data && data.familyCategories) ? data.familyCategories : []);
+      })
+      .catch(() => {});
+    // Özel kategori adlarının uygulama dilindeki gösterimi (sunucu önbellekli).
+    authedFetch("/api/translate-recipe", { method: "POST", body: { mode: "categories", target: language } })
+      .then((data) => !cancelled && setCategoryNames((data && data.categories) || {}))
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [authUser, language]);
+
+  // Seçili aile listede yoksa (liste yenilendi/boş geldi) seçimden çıkar;
+  // hiçbir yer kalmazsa kişisel seçilir.
+  useEffect(() => {
+    setTargets((prev) => {
+      const kept = prev.filter((id) => id === PERSONAL_TARGET || familyInfo.families.some((f) => f.id === id));
+      if (kept.length === prev.length) return prev;
+      return kept.length ? kept : [PERSONAL_TARGET];
+    });
+  }, [familyInfo]);
+
+  // Seçenekler: sabitler + kendi kategorilerim + SEÇİLİ ailelerde diğer üyelerin kategorileri.
+  const me = { uid: authUser?.uid || "", name: storageGet("person-name")?.value || "" };
+  const categoryChoices = categoryOptions(
+    { me, mine: customCategories },
+    familyCategories
+      .filter((fc) => fc && targets.includes(fc.familyId) && cleanCategoryRef(fc.ref))
+      .map((fc) => ({ category: fc.name, categoryRef: fc.ref }))
+  );
+  const labelOf = (cat) => {
+    if (cat.fixed) return categoryLabel(cat.name);
+    const base = (cat.lang !== language && categoryNames[`${cat.lang}\n${cat.name}`]) || cat.name;
+    return cat.ref && cat.ref.uid !== me.uid ? `${base} (${cat.ref.by || t("categories.someone")})` : base;
+  };
+  const choiceKeys = categoryChoices.map((c) => c.key).join("|");
+  useEffect(() => {
+    // Aile seçimi kaldırılınca o ailenin kategorisi seçili kalmasın.
+    if (category && !choiceKeys.split("|").includes(category.key)) setCategory(null);
+  }, [choiceKeys, category]);
+
+  const toggleTarget = (id) =>
+    setTargets((prev) => {
+      if (!prev.includes(id)) return [...prev, id];
+      const next = prev.filter((x) => x !== id);
+      return next.length ? next : prev; // en az bir yer seçili kalmalı
+    });
 
   useEffect(() => {
     // Açıklama "Yeni Tarif Çıkar" ekranındaki (AddForm) ile aynı uçtan, aynı
@@ -147,6 +205,10 @@ export default function SharePanel() {
       setError(t("sharePanel.errorCaptionRequired"));
       return;
     }
+    if (!targets.length) {
+      setError(t("sharePanel.needTarget"));
+      return;
+    }
     setStatus("sending");
     try {
       const data = await authedFetch("/api/recipe-jobs", {
@@ -157,11 +219,12 @@ export default function SharePanel() {
           requestId: requestIdRef.current,
           sourceUrl: link,
           caption: caption.trim(),
-          category,
+          ...categoryFields(category),
           addedBy: storageGet("person-name")?.value || "",
           // Tarif metinleri uygulamanın dilinde üretilsin (kaynak videonun dili değil).
           language,
-          ...(target === PERSONAL_TARGET ? { target: "personal" } : { target: "family", familyId: target }),
+          targets: targets.map((id) => (id === PERSONAL_TARGET ? { scope: "personal" } : { scope: "family", familyId: id })),
+          ...(title.trim() ? { title: title.trim() } : {}),
         },
       });
       if (!data.jobId) throw new Error(t("sharePanel.errorJobStartFailed"));
@@ -303,11 +366,11 @@ export default function SharePanel() {
 
       <label style={labelStyle}>{t("addForm.categoryLabel")}</label>
       <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginBottom: "16px" }}>
-        {CATEGORIES.map((cat) => {
-          const selected = category === cat;
+        {categoryChoices.map((cat) => {
+          const selected = !!category && category.key === cat.key;
           return (
             <button
-              key={cat}
+              key={cat.key}
               type="button"
               onClick={() => setCategory(cat)}
               style={{
@@ -319,27 +382,57 @@ export default function SharePanel() {
                 background: selected ? COLORS.forest : "transparent",
                 color: selected ? "#F3EFE6" : COLORS.inkSoft,
                 cursor: "pointer",
+                maxWidth: "100%",
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+                whiteSpace: "nowrap",
               }}
             >
-              {categoryLabel(cat)}
+              {labelOf(cat)}
             </button>
           );
         })}
       </div>
 
+      <label style={labelStyle} htmlFor="share-panel-title">
+        {t("sharePanel.titleLabel")}
+      </label>
+      <input
+        id="share-panel-title"
+        value={title}
+        onChange={(e) => setTitle(e.target.value)}
+        maxLength={120}
+        placeholder={t("sharePanel.titlePlaceholder")}
+        style={{
+          width: "100%",
+          borderRadius: "8px",
+          border: `1px solid ${COLORS.line}`,
+          background: COLORS.panel,
+          color: COLORS.ink,
+          padding: "10px 12px",
+          fontSize: "16px",
+          outline: "none",
+          boxSizing: "border-box",
+          marginBottom: "16px",
+        }}
+      />
+
       {familyInfo.families.length > 0 && (
         <>
-          <label style={labelStyle}>{t("sharePanel.saveToLabel")}</label>
-          <div role="radiogroup" style={{ display: "flex", flexDirection: "column", gap: "6px", marginBottom: "16px" }}>
+          <label style={labelStyle}>
+            {t("sharePanel.saveToLabel")}{" "}
+            <span style={{ textTransform: "none", fontWeight: 400 }}>{t("sharePanel.saveToHint")}</span>
+          </label>
+          <div role="group" style={{ display: "flex", flexDirection: "column", gap: "6px", marginBottom: "16px" }}>
             {[{ id: PERSONAL_TARGET, name: t("sharePanel.saveToPersonal") }, ...familyInfo.families].map((option) => {
-              const selected = target === option.id;
+              const selected = targets.includes(option.id);
               return (
                 <button
                   key={option.id}
                   type="button"
-                  role="radio"
+                  role="checkbox"
                   aria-checked={selected}
-                  onClick={() => setTarget(option.id)}
+                  onClick={() => toggleTarget(option.id)}
                   style={{
                     display: "flex",
                     alignItems: "center",
@@ -360,8 +453,9 @@ export default function SharePanel() {
                     style={{
                       width: "16px",
                       height: "16px",
-                      borderRadius: "50%",
+                      borderRadius: "4px",
                       border: `2px solid ${selected ? COLORS.forest : COLORS.line}`,
+                      background: selected ? COLORS.forest : "transparent",
                       display: "flex",
                       alignItems: "center",
                       justifyContent: "center",
@@ -369,7 +463,7 @@ export default function SharePanel() {
                       boxSizing: "border-box",
                     }}
                   >
-                    {selected && <span style={{ width: "8px", height: "8px", borderRadius: "50%", background: COLORS.forest }} />}
+                    {selected && <Check size={11} color="#F3EFE6" strokeWidth={3} />}
                   </span>
                   <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{option.name}</span>
                 </button>

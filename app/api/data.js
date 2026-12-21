@@ -1,3 +1,4 @@
+import { cleanCategoryRef } from "../shared/categories.js";
 import crypto from "node:crypto";
 import { requireUser } from "./_lib/auth.js";
 import { redisGetJSON, redisSetJSON } from "./_lib/redis.js";
@@ -7,6 +8,7 @@ import { assertFamilyAccess } from "./_lib/families.js";
 import { checkRecipeList } from "./_lib/recipeInput.js";
 import { checkBucketShape, checkBucketSize, parseStored } from "./_lib/bucketLimits.js";
 import { checkDataWriteLimit, clientIp, sendGuardError } from "./_lib/aiGuard.js";
+import recipeSharesHandler from "./_lib/recipeSharesHandler.js";
 
 const ALLOWED_BUCKETS = new Set(["recipes", "shopping-list", "pantry-items"]);
 
@@ -83,13 +85,20 @@ function lockedSummary(list) {
       id: r.id,
       title: typeof r.title === "string" ? r.title.slice(0, SUMMARY_TITLE_MAX) : "",
       category: typeof r.category === "string" ? r.category.slice(0, 80) : "",
+      // Özel kategorinin bağı (kimlik/sahip/dil): kart doğru bölümde görünsün; içerik değil.
+      ...(cleanCategoryRef(r.categoryRef) ? { categoryRef: cleanCategoryRef(r.categoryRef) } : {}),
       createdAt: Number.isFinite(Number(r.createdAt)) ? Number(r.createdAt) : null,
       addedBy: typeof r.addedBy === "string" ? r.addedBy.slice(0, 40) : null,
       isFavorite: !!r.isFavorite,
     }));
 }
 
+export const RECIPE_SHARES_RESOURCE = "recipe-shares";
+
 export default async function handler(req, res) {
+  // QR paylaşımları ayrı bir fonksiyon değil (Hobby: en fazla 12 fonksiyon);
+  // kendi kimlik doğrulaması ve hız sınırlarıyla _lib/recipeSharesHandler.js'te.
+  if (req.query?.resource === RECIPE_SHARES_RESOURCE) return recipeSharesHandler(req, res);
   let user;
   try {
     user = await requireUser(req);

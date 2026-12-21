@@ -48,7 +48,7 @@ export async function getPlusDetails(uid) {
     if (cover) plus = { source: "family", familyId: cover.familyId, seats: cover.seats };
     else if (profile.isPlus && testMode) plus = { source: "test" };
   }
-  return { isPlus: plus.source !== null, families: profile.families, plus: { ...plus, ...(testMode ? { testMode: true } : {}) } };
+  return { isPlus: plus.source !== null, families: profile.families, categories: profile.categories, plus: { ...plus, ...(testMode ? { testMode: true } : {}) } };
 }
 
 export function normalizeProfile(raw) {
