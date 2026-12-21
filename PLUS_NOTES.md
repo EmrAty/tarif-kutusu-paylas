@@ -29,3 +29,9 @@ Dal: `feature/plus-subscription` (`origin/main` `cbe512a` üstünde). 13 Aralık
 4. Env'ler girilir, Preview'da lisanslı test hesabıyla satın alma / artırma / azaltma / iptal / geri yükleme denenir.
 5. Vercel Pro (Hobby ticari kullanıma kapalı), Play Data Safety formunda satın alma geçmişi beyanı.
 6. Web yayını v17 ile aynı zamana denk getirilir: **yayınla birlikte test Plus'ı kullanan herkesin Plus'ı kapanır** (gerekirse RevenueCat panelinden hediye hak verilebilir).
+
+## Yayın adayı `release/v19` (21 Aralık 2026)
+- `feature/plus-subscription` + `feature/qr-offline` birleştirildi; `versionCode 19` / `16.1`. 658 test (1 atlandı), lint, derleme, yerel tarayıcı testi 19/19.
+- AAB: `android-capacitor-builds\tarif-kutusu-v19-plus.aab` (Play'e henüz yüklenmedi).
+- Play Data Safety'ye "İşlem geçmişi" eklendi (kaydedildi, incelemeye gönderilmedi). Play imza SHA-1'i Firebase'de kayıtlı.
+- Kalan: Vercel env'leri + RevenueCat webhook'u (oturum açılmalı) → main (onay ister) → v19 kapalı test + lisanslı test hesabıyla satın alma → üretim. Yeni özelliklerin telefon testleri tamamlanmadı (`docs/qr-ve-cevrimdisi.md`, `docs/kategori-puf-elimde.md`).
