@@ -32,6 +32,6 @@ Dal: `feature/plus-subscription` (`origin/main` `cbe512a` üstünde). 13 Aralık
 
 ## Yayın adayı `release/v19` (21 Aralık 2026)
 - `feature/plus-subscription` + `feature/qr-offline` birleştirildi; `versionCode 19` / `16.1`. 658 test (1 atlandı), lint, derleme, yerel tarayıcı testi 19/19.
-- AAB: `android-capacitor-builds\tarif-kutusu-v19-plus.aab` (Play'e henüz yüklenmedi).
+- AAB: `android-capacitor-builds\tarif-kutusu-v19-plus.aab` (Play alpha kanalında TASLAK sürüm olarak duruyor, incelemeye gönderilmedi).
 - Play Data Safety'ye "İşlem geçmişi" eklendi (kaydedildi, incelemeye gönderilmedi). Play imza SHA-1'i Firebase'de kayıtlı.
 - Kalan: Vercel env'leri + RevenueCat webhook'u (oturum açılmalı) → main (onay ister) → v19 kapalı test + lisanslı test hesabıyla satın alma → üretim. Yeni özelliklerin telefon testleri tamamlanmadı (`docs/qr-ve-cevrimdisi.md`, `docs/kategori-puf-elimde.md`).
