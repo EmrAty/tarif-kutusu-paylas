@@ -75,3 +75,49 @@ export function numbersOf(text) {
   return out.join("|");
 }
 export const sameNumbers = (a, b) => numbersOf(a) === numbersOf(b);
+
+// Cümleler (adım, püf noktası, not) için sayı denetimi: anlam aynıysa yazım farkı kabul edilir.
+//  - sıra değişebilir ("180 derecede 20 dakika" → "20 minutes at 180 degrees")
+//  - kesir yazımı ("1/2" = "½" = "0.5", "1 1/2" = "1½" = "1.5")
+//  - prompt'un istediği ölçü notları ("su bardağı" → "glass (200 ml)")
+//  - yazıyla sayı ("iki dakika" → "2 minutes", "3 parts" ← "üç parça")
+// Kaynakta karşılığı olmayan ya da kaybolan her sayı yine reddedilir.
+const VOLUME_NOTES = /\(\s*(?:200|100|10|240)\s*ml\s*\)/gi;
+const NUMBER_WORDS = {
+  yarım: 0.5, half: 0.5, çeyrek: 0.25, quarter: 0.25,
+  bir: 1, one: 1, iki: 2, ikiye: 2, two: 2, üç: 3, üçe: 3, three: 3, dört: 4, dörde: 4, four: 4,
+  beş: 5, five: 5, altı: 6, six: 6, yedi: 7, seven: 7, sekiz: 8, eight: 8, dokuz: 9, nine: 9, ten: 10,
+};
+const round3 = (n) => String(Math.round(n * 1000) / 1000);
+function proseNumbers(text) {
+  const out = [];
+  const rest = str(text).replace(
+    /(?:(\d+)\s+)?(\d+)\s*[/⁄]\s*(\d+)|(\d+)?\s*([½¼¾⅓⅔⅛])|(\d+(?:[.,]\d+)?)/g,
+    (m, whole, a, b, glyphWhole, glyph, plain) => {
+      if (b) out.push(round3(Number(whole || 0) + (Number(b) ? Number(a) / Number(b) : 0)));
+      else if (glyph) out.push(round3(Number(glyphWhole || 0) + Number(GLYPHS[glyph])));
+      else out.push(round3(Number(plain.replace(",", "."))));
+      return " ";
+    }
+  );
+  const words = (rest.toLocaleLowerCase("tr").match(/\p{L}+/gu) || []).filter((w) => Object.hasOwn(NUMBER_WORDS, w)).map((w) => round3(NUMBER_WORDS[w]));
+  return { digits: out, words };
+}
+// a'da olup b'de karşılığı olmayanlar (tekrar sayısı dahil).
+function without(a, b) {
+  const left = [...b];
+  return a.filter((x) => {
+    const i = left.indexOf(x);
+    if (i < 0) return true;
+    left.splice(i, 1);
+    return false;
+  });
+}
+export function sameProseNumbers(source, translated) {
+  const check = (a, b) => {
+    const s = proseNumbers(a);
+    const t = proseNumbers(b);
+    return !without(without(t.digits, s.digits), s.words).length && !without(without(s.digits, t.digits), t.words).length;
+  };
+  return check(source, translated) || check(str(source).replace(VOLUME_NOTES, ""), str(translated).replace(VOLUME_NOTES, ""));
+}

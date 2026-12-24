@@ -22,7 +22,7 @@ import { getProfile } from "./_lib/profile.js";
 import { normalizeCustomCategories, cleanCategoryRef, isFixedCategory, isAcceptableRecipeCategory, CATEGORY_NAME_MAX } from "../shared/categories.js";
 import { checkRateLimit, reserveAiBudget, assertKillSwitchOff, clientIp, sendGuardError } from "./_lib/aiGuard.js";
 import { checkInputBudget, textChars, INPUT_TOO_LARGE_CODE } from "./_lib/aiInputBudget.js";
-import { CONTENT_LANGUAGES, contentLangOf, isContentLanguage, sameNumbers, translationPayload } from "../shared/recipeLocales.js";
+import { CONTENT_LANGUAGES, contentLangOf, isContentLanguage, sameNumbers, sameProseNumbers, translationPayload } from "../shared/recipeLocales.js";
 
 export const config = { maxDuration: 60 };
 
@@ -33,6 +33,9 @@ const MAX_OUTPUT_TOKENS = 8000;
 const MAX_TITLES_PER_CALL = 60;
 // v2: malzeme bölüm adları (groups) ve adlandırma kuralları (yanlış eşdeğer yok).
 const PROMPT_VERSION = "v2";
+// Tam tarif çevirisinin kendi sürümü (başlık önbelleği etkilenmesin). v3: adımlarda sayı
+// denetimi anlamca yapılır; v2'de bazı adımlar asıl dilde kalmış olarak saklanmış olabilir.
+const RECIPE_CACHE_VERSION = "v3";
 
 // Girdi bütçesi (sunucu tarafı, Claude'a gitmeden önce). Tarif istemciden alınmıyor
 // ama /api/data üzerinden kullanıcının kendi listesine her boyutta tarif yazılabiliyor;
@@ -54,7 +57,7 @@ const TOO_LARGE_MESSAGE = "Bu tarif otomatik çeviri için çok uzun; orijinal h
 const sha = (algo, text) => crypto.createHash(algo).update(text).digest("hex");
 // owner: "user:<uid>" ya da "family:<id>" (tarifin bulunduğu liste).
 export const translationsKey = (owner, target) => `${owner}:translations:${target}`;
-const recipeField = (payload) => `r:${PROMPT_VERSION}:${sha("sha256", JSON.stringify(payload))}`;
+const recipeField = (payload) => `r:${RECIPE_CACHE_VERSION}:${sha("sha256", JSON.stringify(payload))}`;
 const titleField = (sourceLang, title) => `t:${PROMPT_VERSION}:${sha("sha1", `${sourceLang}\n${title}`)}`;
 
 async function cacheGet(owner, target, field) {
@@ -124,11 +127,11 @@ const TITLES_SCHEMA = {
   additionalProperties: false,
 };
 
-async function callClaude({ system, userText, schema }) {
+async function callClaude({ system, userText, schema, timeoutMs = CLAUDE_TIMEOUT_MS }) {
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey) throw Object.assign(new Error("Sunucu yapılandırması eksik: ANTHROPIC_API_KEY tanımlı değil."), { status: 500 });
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), CLAUDE_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   let response;
   let data;
   try {
@@ -185,16 +188,16 @@ export function validateTranslation(payload, out) {
         amount: amount && amountNumbersMatch(src.amount, amount) ? amount : null,
       };
     }),
-    instructions: payload.instructions.map((src, i) => (text(steps[i]) && sameNumbers(src, steps[i]) ? text(steps[i]) : src)),
-    assumptions: payload.assumptions && text(out.assumptions) && sameNumbers(payload.assumptions, out.assumptions) ? text(out.assumptions) : payload.assumptions,
+    instructions: payload.instructions.map((src, i) => (text(steps[i]) && sameProseNumbers(src, steps[i]) ? text(steps[i]) : src)),
+    assumptions: payload.assumptions && text(out.assumptions) && sameProseNumbers(payload.assumptions, out.assumptions) ? text(out.assumptions) : payload.assumptions,
     servings_note:
-      payload.servings_note && text(out.servings_note) && sameNumbers(payload.servings_note, out.servings_note) ? text(out.servings_note) : payload.servings_note,
+      payload.servings_note && text(out.servings_note) && sameProseNumbers(payload.servings_note, out.servings_note) ? text(out.servings_note) : payload.servings_note,
     // Püf noktaları: sayı ve sıra aynı olmalı; sayısı değişen öğe asıl metinle kalır.
     ...(Array.isArray(payload.tips) && payload.tips.length
       ? {
           tips: payload.tips.map((src, i) => {
             const tip = Array.isArray(out.tips) && out.tips.length === payload.tips.length ? text(out.tips[i]) : "";
-            return tip && sameNumbers(src, tip) ? tip : src;
+            return tip && sameProseNumbers(src, tip) ? tip : src;
           }),
         }
       : {}),
@@ -207,6 +210,37 @@ export function validateTranslation(payload, out) {
         }
       : {}),
   };
+}
+
+// Asıl dilde kalan adımlar (sayısı değiştiği için reddedilen ya da modelin çevirmediği).
+// Tek kelimelik adımlar sayılmaz: iki dilde aynı yazılabilir.
+export const untranslatedSteps = (payload, translation) =>
+  payload.instructions.flatMap((src, i) => (translation.instructions[i] === src && (src.match(/\p{L}{2,}/gu) || []).length > 1 ? [i] : []));
+
+const REPAIR_TIMEOUT_MS = 20_000;
+const REPAIR_LATEST_START_MS = 30_000; // maxDuration 60 sn: ilk çağrı uzun sürdüyse denenmez
+// Yalnız kalan adımlar bir kez daha çevrilir. Olmazsa ilk sonuç olduğu gibi kullanılır.
+async function repairSteps(payload, translation, target, guard, startedAt) {
+  const missing = untranslatedSteps(payload, translation);
+  if (!missing.length || Date.now() - startedAt > REPAIR_LATEST_START_MS) return translation;
+  try {
+    await reserveAiBudget(guard);
+    const part = { title: "", ingredients: [], instructions: missing.map((i) => payload.instructions[i]), assumptions: "", servings_note: "" };
+    const { json } = await callClaude({
+      system: `${systemPrompt(target)}\n- Only some steps are given. Translate every one of them completely. Write each number with the same digits as the source and do not add any other number.`,
+      userText: `<recipe>\n${JSON.stringify(part)}\n</recipe>`,
+      schema: RECIPE_SCHEMA,
+      timeoutMs: REPAIR_TIMEOUT_MS,
+    });
+    const fixed = validateTranslation(part, json);
+    if (!fixed) return translation;
+    const instructions = [...translation.instructions];
+    missing.forEach((i, n) => (instructions[i] = fixed.instructions[n]));
+    return { ...translation, instructions };
+  } catch (e) {
+    console.warn(JSON.stringify({ tag: "translate-recipe", repair: "failed", steps: missing.length, status: e.status || null }));
+    return translation;
+  }
 }
 
 async function readRecipes(key) {
@@ -255,13 +289,15 @@ async function translateOne(uid, { recipeId, scope, target }, guard) {
   }
 
   await guardTranslation(guard);
+  const startedAt = Date.now();
   const { json, usage } = await callClaude({
     system: systemPrompt(target),
     userText: `<recipe>\n${JSON.stringify(payload)}\n</recipe>`,
     schema: recipeSchemaFor(payload),
   });
-  const translation = validateTranslation(payload, json);
-  if (!translation) throw Object.assign(new Error("Çeviri doğrulanamadı."), { status: 502 });
+  const first = validateTranslation(payload, json);
+  if (!first) throw Object.assign(new Error("Çeviri doğrulanamadı."), { status: 502 });
+  const translation = await repairSteps(payload, first, target, guard, startedAt);
   const pairs = [field, JSON.stringify(translation)];
   if (payload.title && translation.title) pairs.push(titleField(contentLangOf(recipe), payload.title), translation.title);
   await cacheSet(owner, target, pairs);
